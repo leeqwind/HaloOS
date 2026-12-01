@@ -2,6 +2,20 @@
 #include <windows.h>
 #include "session.h"
 #include "console.h"
+#include "editor.h"
+
+extern const u8 font_bits[];
+static bool gutter_digit(int x, int y, char digit) {
+    const u8 *bits = font_bits + (unsigned)digit * 32;
+    u32 bg = screen.pixels[(size_t)y * screen.stride]; // Unpainted left margin.
+    for (int row = 0; row < 16; row++)
+        for (int col = 0; col < 8; col++) {
+            bool painted = screen.pixels[(size_t)(y + row) * screen.stride + x + col] != bg;
+            if (painted != !!(bits[2 * row] & (128u >> col)))
+                return false;
+        }
+    return true;
+}
 
 // Check writes, not just the final screenshot: clearing and restoring a page still dirties it.
 static bool writes_in_rows(unsigned first, unsigned end) {
@@ -72,6 +86,31 @@ static int check_mode(unsigned w, unsigned h, unsigned pitch, unsigned format, u
     CHECK_DRAW(key_updates(KEY_LANG, h - 29, h - 13));
     app_draw();
     CHECK_DRAW(writes_in_rows(0, 0));
+    editor.active = true;
+    strcpy(editor.path, "/data/test.txt");
+    for (int i = 0; i < 50; i++)
+        memcpy(editor.text + 2 * i, "a\n", 2);
+    editor.length = 100;
+    app_draw();
+    CHECK_DRAW(gutter_digit(68, 67, '1') && gutter_digit(68, 87, '2'));
+    app_key('G');
+    app_draw();
+    unsigned rows = (h - 155) / 20 + 1;
+    int last_y = 67 + 20 * (int)(rows - 1);
+    CHECK_DRAW(editor.top + rows == 51 && gutter_digit(60, last_y, '5') &&
+               gutter_digit(68, last_y, '1'));
+    app_key('i');
+    for (unsigned i = 0; i < w / 8 + 5; i++)
+        app_key('m');
+    app_draw();
+    CHECK_DRAW(editor.left > 0);
+    app_key(27);
+    app_key('g');
+    app_key('g');
+    app_draw();
+    CHECK_DRAW(!editor.left && !editor.top && gutter_digit(68, 67, '1'));
+    memset(&editor, 0, sizeof editor);
+    editor_reset_undo();
     for (unsigned y = 0; y < h; y++)
         for (unsigned x = w; x < pitch; x++)
             CHECK_DRAW(pixels[(size_t)y * pitch + x] == 0x5a5a5a5a);

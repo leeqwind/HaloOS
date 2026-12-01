@@ -43,6 +43,8 @@ def compile_fixture():
             "volume",
             "files",
             "jobs",
+            "editor_file",
+            "editor",
             "console",
             "session",
             "settings",

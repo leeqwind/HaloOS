@@ -1,4 +1,6 @@
 #include "session.h"
+#include "editor.h"
+#include "netdiag.h"
 #include "context.h"
 #include "console.h"
 #include "halo_version.h"
@@ -422,6 +424,8 @@ static void cmd_version(const char *args) {
 }
 static void cmd_help(const char *s) {
     (void)s;
+    console_line("edit PATH | ping [-c COUNT] HOST | ping stop");
+    console_line("ifconfig [eth0] | ifconfig eth0 static IP MASK [GW [DNS]] | ifconfig eth0 dhcp");
     console_line("clear (clear console) | shutdown | reboot | power (firmware and button status)");
     console_line("Model settings autosave to /data. config save | config key-save (plaintext) | "
                  "config key-clear");
@@ -443,9 +447,16 @@ static void cmd_clear(const char *args) {
 static const struct {
     const char *name;
     CommandFn run;
-} commands[] = {{"chat", cmd_chat}, {"config", cmd_config}, {"model", cmd_model},
-                {"net", cmd_net},   {"mem", cmd_mem},       {"help", cmd_help},
-                {"clear", cmd_clear}, {"version", cmd_version}};
+} commands[] = {{"chat", cmd_chat},
+                {"config", cmd_config},
+                {"model", cmd_model},
+                {"net", cmd_net},
+                {"mem", cmd_mem},
+                {"help", cmd_help},
+                {"ifconfig", ifconfig_command},
+                {"ping", ping_command},
+                {"clear", cmd_clear},
+                {"version", cmd_version}};
 static const char *skip_spaces(const char *s) {
     while (*s == ' ')
         s++;
@@ -509,6 +520,10 @@ static void reset_comp(void) {
     candidate_page = 0;
 }
 static void add_input(unsigned code) {
+    if (editor.active) {
+        editor_insert(code);
+        return;
+    }
     char b[5] = {0};
     size_t n = utf8_put(b, code);
     if (strlen(input) + n < sizeof input)
@@ -524,8 +539,61 @@ static void pick(unsigned i) {
         reset_comp();
     }
 }
+static bool ime_key(int key) {
+    if (*composition) {
+        if (key == KEY_RIGHT || key == '=') {
+            const char *p = candidate_list();
+            unsigned n = 0;
+            while (*p) {
+                utf8_next(&p);
+                n++;
+            }
+            if ((candidate_page + 1) * 5 < n)
+                candidate_page++;
+            return true;
+        }
+        if (key == KEY_LEFT || key == '-') {
+            if (candidate_page)
+                candidate_page--;
+            return true;
+        }
+        if (key == ' ' || key == '\r') {
+            pick(0);
+            return true;
+        }
+        if (key >= '1' && key <= '5') {
+            pick(key - '1');
+            return true;
+        }
+    }
+    if (pinyin_on && (editor.active || !shortcut_typing()) && key >= 'a' && key <= 'z') {
+        size_t n = strlen(composition);
+        if (n + 1 < sizeof composition) {
+            composition[n] = (char)key;
+            composition[n + 1] = 0;
+            candidate_page = 0;
+        }
+        return true;
+    }
+    return false;
+}
 void app_key(int key) {
     revision++;
+    if (editor.active) {
+        if (editor.saving)
+            return;
+        if (key == KEY_LANG) {
+            pinyin_on = !pinyin_on;
+            reset_comp();
+        } else if (*composition && key == 27)
+            reset_comp();
+        else if (*composition && key == 8) {
+            composition[strlen(composition) - 1] = 0;
+            candidate_page = 0;
+        } else if (editor.mode != EDIT_INSERT || !ime_key(key))
+            editor_key(key);
+        return;
+    }
     if (key == KEY_MODE) {
         view = VIEW_CHAT;
         shortcut_index = 0;
@@ -617,41 +685,8 @@ void app_key(int key) {
         candidate_page = 0;
         return;
     }
-    if (*composition) {
-        if (key == KEY_RIGHT || key == '=') {
-            const char *p = candidate_list();
-            unsigned n = 0;
-            while (*p) {
-                utf8_next(&p);
-                n++;
-            }
-            if ((candidate_page + 1) * 5 < n)
-                candidate_page++;
-            return;
-        }
-        if (key == KEY_LEFT || key == '-') {
-            if (candidate_page)
-                candidate_page--;
-            return;
-        }
-        if (key == ' ' || key == '\r') {
-            pick(0);
-            return;
-        }
-        if (key >= '1' && key <= '5') {
-            pick(key - '1');
-            return;
-        }
-    }
-    if (pinyin_on && !shortcut_typing() && key >= 'a' && key <= 'z') {
-        size_t n = strlen(composition);
-        if (n + 1 < sizeof composition) {
-            composition[n] = (char)key;
-            composition[n + 1] = 0;
-            candidate_page = 0;
-        }
+    if (ime_key(key))
         return;
-    }
     if (key == '\r') {
         if (terminal) {
             if (!command(input))

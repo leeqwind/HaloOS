@@ -33,6 +33,8 @@ static struct tcp_pcb connection;
 static u8 outgoing[131072];
 static size_t count;
 static __declspec(align(16)) u8 heap[16 * 1024 * 1024];
+void ifconfig_command(const char *args) { (void)args; }
+void ping_command(const char *args) { (void)args; }
 const char *network_info(void) {
     return "test TCP transport";
 }

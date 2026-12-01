@@ -1,5 +1,7 @@
 // Programmed-I/O boundary for a native e1000 descriptor-ring test.
 #include "halo.h"
+#include "netdiag.h"
+#include "console.h"
 #include <windows.h>
 #define API __declspec(dllexport)
 volatile u64 ticks;
@@ -73,4 +75,16 @@ API const char *nic_address(void) {
 API void nic_link(int up) {
     bar[2] = up ? 2 : 0;
     network_poll();
+}
+API void nic_config(const char *args) {
+    ifconfig_command(args);
+}
+API void nic_ping(const char *args) {
+    ping_command(args);
+}
+API unsigned nic_lines(void) {
+    return console_count;
+}
+API const char *nic_line(unsigned i) {
+    return console_lines[i % CONSOLE_LINES];
 }

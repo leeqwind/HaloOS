@@ -60,3 +60,5 @@ bool fs_in_use(const char *path);
 bool stage_private(FsClient *caller, const char *path);
 bool fs_contains(const char *root, const char *path);
 const char *os_error(int code);
+void editor_open(FsClient *fs, const char *path);
+void editor_writeback(FsClient *fs);

@@ -85,6 +85,7 @@ def harness():
                 "keyboard",
                 "console",
                 "session",
+                "editor",
                 "context",
                 "ui",
                 "text",
@@ -137,7 +138,7 @@ def harness():
         f"display write-watch check failed at tests/display.c:{failure}"
     )
     print(
-        "PASS: CLI typing, backspace and Pinyin update only editor rows in both GOP formats; unchanged frames produce zero display writes."
+        "PASS: CLI incremental repaint, Pinyin, editor line-number glyphs and cursor scrolling in both GOP formats."
     )
     return h, key, cert
 

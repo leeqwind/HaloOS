@@ -5,6 +5,9 @@
 #define LWIP_NETCONN 0
 #define LWIP_DHCP 1
 #define LWIP_DNS 1
+#define LWIP_RAW 1
+#define LWIP_NETIF_LOOPBACK 1
+#define LWIP_HAVE_LOOPIF 0
 #define LWIP_IPV6 0
 #define LWIP_STATS 0
 #define MEM_ALIGNMENT 8

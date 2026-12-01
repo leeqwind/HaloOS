@@ -234,6 +234,10 @@ static void shell_job(HaloArgs *a) {
         }
         return;
     }
+    if (!strcmp(cmd, "edit")) {
+        editor_open(&shell_fs, arg(a, 1));
+        return;
+    }
     if (!strcmp(cmd, "pwd")) {
         console_line(shell_fs.cwd);
         return;
@@ -276,12 +280,12 @@ static void launch(HaloArgs *a, bool bg) {
 }
 static bool shell_builtin(const char *cmd) {
     return !strcmp(cmd, "disk") || !strcmp(cmd, "cd") || !strcmp(cmd, "pwd") ||
-           !strcmp(cmd, "sync");
+           !strcmp(cmd, "sync") || !strcmp(cmd, "edit");
 }
 bool os_command(const char *s) {
     static const char *names[] = {"shutdown", "reboot", "power",  "disk", "pwd", "cd",    "sync",
                                   "run",      "ps",     "kill",   "wait", "ls",  "mkdir", "touch",
-                                  "cat",      "write",  "append", "cp",   "mv",  "rm",    "rmdir"};
+                                  "cat",      "write",  "append", "cp",   "mv",  "rm",    "rmdir", "edit"};
     bool found = false;
     for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
         size_t n = strlen(names[i]);
@@ -354,6 +358,10 @@ bool os_command(const char *s) {
             else
                 report(H_NOENT);
         }
+        return true;
+    }
+    if (!strcmp(cmd, "edit") && (a.count != 2 || bg)) {
+        console_line("Usage: edit PATH");
         return true;
     }
     if (foreground || job_count == 8) {
@@ -507,6 +515,7 @@ static void work(void) {
             else
                 launch(&args, bg);
         }
+        editor_writeback(&shell_fs);
         settings_writeback();
         if (power_pending() && !stop_tasks && ticks >= drain_deadline) {
             if (fs_flush_handles() < 0)

@@ -1,4 +1,5 @@
 #include "session.h"
+#include "editor.h"
 #include "context.h"
 #include "console.h"
 #include "halo_version.h"
@@ -124,14 +125,87 @@ static int console_text(bool draw, int skip, int rows, int left, int width) {
     }
     return row;
 }
+static void draw_candidates(int pad, int w, int h) {
+    int x = label(pad, h - 29, composition, 0x87dcb8, w - pad) + 14;
+    const char *q = candidate_list();
+    for (unsigned i = 0; *q && i < candidate_page * 5; i++)
+        utf8_next(&q);
+    for (unsigned i = 0; *q && i < 5; i++) {
+        glyph(x, h - 29, '1' + i, 0x9ba9bc);
+        glyph(x + 12, h - 29, utf8_next(&q), 0xe5ebf4);
+        x += 45;
+    }
+}
+static void draw_editor(int w, int h, int pad) {
+    int left = pad + 60;
+    unsigned rows = h > 155 ? (unsigned)(h - 155) / 20 + 1 : 1;
+    unsigned columns = w > left + pad + 16 ? (w - left - pad) / 8 : 2;
+    unsigned pos, cursor_line, cursor_col;
+    editor_viewport(rows, columns, &pos, &cursor_line, &cursor_col);
+    int x = label(pad, 21, "EDIT", 0x91cbb4, w - pad);
+    x = label(x + 14, 21, editor.path, 0xf0f3f7, w - pad - 20);
+    if (editor.dirty)
+        label(x + 8, 21, "*", 0x87dcb8, w - pad);
+    for (unsigned i = 0; i < rows; i++) {
+        int y = 67 + 20 * (int)i;
+        unsigned line = editor.top + i;
+        char num[12] = "";
+        format_uint(num, sizeof num, line + 1);
+        label(left - 12 - (int)strlen(num) * 8, y, num, line == cursor_line ? 0x87dcb8 : 0x9ba9bc,
+              left);
+        unsigned end = editor_line_end(pos), col = 0;
+        const char *s = editor.text + pos;
+        while (s < editor.text + end && col < editor.left + columns) {
+            unsigned ch = utf8_next(&s);
+            unsigned width = editor_cell_width(ch, col);
+            if (ch != '\t' && col >= editor.left && col + width <= editor.left + columns)
+                glyph(left + (int)(col - editor.left) * 8, y, ch, 0xd9dfea);
+            col += width;
+        }
+        if (line == cursor_line) {
+            bool insert = editor.mode == EDIT_INSERT;
+            rect(left + (int)(cursor_col - editor.left) * 8, insert ? y + 1 : y + 15,
+                 insert ? 2 : 8, insert ? 14 : 2, 0x87dcb8);
+        }
+        if (end == editor.length)
+            break;
+        pos = editor_next(end);
+    }
+    rect(pad, h - 68, w - 2 * pad, 1, 0x3d5063);
+    if (editor.mode == EDIT_COMMAND) {
+        x = label(pad, h - 56, ":", 0x91cbb4, w - pad);
+        x = label(x, h - 56, editor.command, 0xf0f3f7, w - pad);
+        rect(x + 1, h - 55, 2, 14, 0x87dcb8);
+    } else {
+        x = label(pad, h - 56, editor.mode == EDIT_INSERT ? "INSERT" : "NORMAL", 0x91cbb4, w - pad);
+        char location[48] = "Ln ";
+        format_uint(location, sizeof location, cursor_line + 1);
+        append(location, sizeof location, "  Col ");
+        format_uint(location, sizeof location, cursor_col + 1);
+        x = label(x + 16, h - 56, location, 0x9ba9bc, w - pad);
+        label(x + 16, h - 56, editor.notice, 0xf0f3f7, w - pad);
+    }
+    if (*composition)
+        draw_candidates(pad, w, h);
+    else
+        label(pad, h - 29,
+              editor.mode == EDIT_INSERT
+                  ? (pinyin_on ? "拼音    F2 EN    Esc 普通模式" : "EN    F2 拼音    Esc 普通模式")
+                  : "i 插入    hjkl 移动    :w 保存    :q 退出",
+              0x9ba9bc, w - pad);
+}
 static void paint_scene(void) {
     const int w = screen.width, h = screen.height, pad = 28;
     int rows = (h - 224) / 20;
     rect(0, 0, w, h, 0x101620);
     rect(0, 0, w, 59, 0x17212e);
+    if (editor.active) {
+        draw_editor(w, h, pad);
+        return;
+    }
     int title_end = label(pad, 21, HALO_RELEASE, 0xf0f3f7, w - 400);
-    int mode_end = label(title_end + 24, 21, terminal ? "命令行 / Console" : "对话 / Chat",
-                         0x91cbb4, w - 248);
+    int mode_end =
+        label(title_end + 24, 21, terminal ? "命令行 / Console" : "对话 / Chat", 0x91cbb4, w - 248);
     label(w - 240, 21, "F1 Chat / CLI    F2 EN / 拼音", 0x9ba9bc, w - 8);
     const char *panel = session_panel();
     if (busy && context_is_compacting())
@@ -192,15 +266,7 @@ static void paint_scene(void) {
     int x = label(pad + 34, h - 73, p, 0xf0f3f7, w - pad - 12);
     rect(x + 1, h - 71, 2, 14, 0x87dcb8);
     if (*composition) {
-        x = label(pad, h - 29, composition, 0x87dcb8, w - pad) + 14;
-        const char *q = candidate_list();
-        for (unsigned i = 0; *q && i < candidate_page * 5; i++)
-            utf8_next(&q);
-        for (unsigned i = 0; *q && i < 5; i++) {
-            glyph(x, h - 29, '1' + i, 0x9ba9bc);
-            glyph(x + 12, h - 29, utf8_next(&q), 0xe5ebf4);
-            x += 45;
-        }
+        draw_candidates(pad, w, h);
     } else if (shortcut_typing()) {
         label(pad, h - 29, "↑↓ 选择    Tab 补全    Enter 执行    Esc 收起", 0x9ba9bc, w - pad);
     } else

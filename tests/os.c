@@ -2,6 +2,7 @@
 // Windows executes the file utility C entry point. Only CPU trap delivery and the HBA are
 // simulated.
 #include "process.h"
+#include "editor.h"
 #include "power.h"
 #include "session.h"
 #include "settings.h"
@@ -47,6 +48,8 @@ static void cancel_chat(void) {
 const ModelBackend model_backend = {NULL, NULL, cancel_chat};
 size_t conventional_bytes;
 u64 first_frame_ms;
+void ifconfig_command(const char *args) { (void)args; }
+void ping_command(const char *args) { (void)args; }
 const char *network_info(void) { return "fixture network"; }
 void app_draw(void) {}
 static bool fail_commit, command_timed_out, pause_next_write;
@@ -250,6 +253,77 @@ static void expect_contents(const char *path, const void *buf, unsigned size) {
     CHECK(!fs_close(&shell_fs, fd));
     free(copy);
 }
+static void keys(const char *ascii) {
+    while (*ascii)
+        app_key(*ascii++);
+}
+static void editor_checks(void) {
+    HaloEntry e;
+    const char *path = "/data/项目/编辑 测试.txt";
+    cmd("cd 项目");
+    cmd("edit \"编辑 测试.txt\"");
+    CHECK(editor.active && !strcmp(editor.path, path) && fs_stat(&shell_fs, path, &e) == H_NOENT);
+    keys("ione\r");
+    app_key(KEY_LANG);
+    keys("ni ");
+    app_key(KEY_LANG);
+    keys("!\033:q\r");
+    CHECK(editor.active && editor.dirty && strstr(editor.notice, "Unsaved"));
+    keys("0x");
+    CHECK(!strcmp(editor.text, "one\n!"));
+    keys("k$a2\033:w\r");
+    CHECK(editor.saving);
+    keys("ix");
+    poll();
+    CHECK(editor.active && !editor.saving && !editor.dirty);
+    expect_contents(path, "one2\n!", 6);
+    keys("joend\033:wq\r");
+    poll();
+    CHECK(!editor.active);
+    expect_contents(path, "one2\n!\nend", 10);
+    cmd("edit \"编辑 测试.txt\"");
+    keys("ix\033:q!\r");
+    CHECK(!editor.active);
+    expect_contents(path, "one2\n!\nend", 10);
+    cmd("edit \"编辑 测试.txt\"");
+    keys("Gddu");
+    CHECK(!editor.dirty && !strcmp(editor.text, "one2\n!\nend"));
+    keys("ggddiabc\033u");
+    CHECK(editor.dirty && !strcmp(editor.text, "!\nend"));
+    keys(":q!\r");
+    cmd("edit \"编辑 测试.txt\"");
+    keys("ix\033");
+    filecmd("write \"编辑 测试.txt\" external!!", 0);
+    keys(":wq\r");
+    poll();
+    CHECK(editor.active && editor.dirty && strstr(editor.notice, "changed on disk"));
+    expect_contents(path, "external!!", 10);
+    keys(":q!\r");
+    cmd("edit /data/bin");
+    CHECK(!editor.active);
+    cmd("edit /data/binary.bin");
+    CHECK(!editor.active);
+    cmd("edit /data/bin/files.hpx");
+    CHECK(!editor.active);
+    const char dos[] = "\xef\xbb\xbf"
+                       "你好\r\n二";
+    int fd = fs_open(&shell_fs, "dos.txt", H_CREATE_NEW, false);
+    CHECK(fd >= 0 &&
+          fs_transfer(&shell_fs, fd, (void *)dos, sizeof dos - 1, true) == sizeof dos - 1);
+    CHECK(!fs_close(&shell_fs, fd));
+    cmd("edit dos.txt");
+    CHECK(editor.active && editor.crlf && !strcmp(editor.text, dos + 3));
+    keys("$a\r"); // Split before the original CRLF, then merge without splitting a UTF-8 glyph.
+    app_key(8);
+    keys("\033joabc\033:wq\r");
+    poll();
+    CHECK(!editor.active);
+    const char result[] = "\xef\xbb\xbf"
+                          "你好\r\n二\r\nabc";
+    expect_contents("dos.txt", result, sizeof result - 1);
+    cmd("cd /data");
+    puts("PASS: modal editor on FAT32, CWD, UTF-8/Pinyin, BOM/CRLF, save, discard and conflict.");
+}
 static void expect_settings(const char *url, const char *model, const char *key) {
     char text[900];
     int size = snprintf(text, sizeof text,
@@ -400,6 +474,7 @@ static void copy_checks(void) {
           fs_stat(&shell_fs, "cancelled", &info) == H_NOENT);
     DWORD free_before, free_after;
     FATFS *v;
+    filecmd("write small.txt original", 0);
     fd = fs_open(&shell_fs, "fill.bin", H_CREATE_NEW, false);
     CHECK(fd >= 0);
     CHECK(f_getfree("", &free_before, &v) == FR_OK && free_before > 16);
@@ -412,9 +487,21 @@ static void copy_checks(void) {
     CHECK(!fs_close(&shell_fs, fd));
     filecmd("cp binary.bin overflow.bin", H_NOSPACE);
     CHECK(fs_stat(&shell_fs, "overflow.bin", &info) == H_NOENT);
+    cmd("edit small.txt");
+    keys("$a");
+    for (unsigned i = 0; i < EDIT_LIMIT; i++)
+        app_key('z');
+    CHECK(editor.length == EDIT_LIMIT && strstr(editor.notice, "64 KiB"));
+    keys("\033:wq\r");
+    poll();
+    CHECK(editor.active && editor.dirty && strstr(editor.notice, "disk full"));
+    expect_contents("small.txt", "original", 8);
     CHECK(f_getfree("", &free_after, &v) == FR_OK && free_after == 2);
     filecmd("rm fill.bin", 0);
     CHECK(f_getfree("", &free_after, &v) == FR_OK && free_before == free_after);
+    keys(":wq\r");
+    poll();
+    CHECK(!editor.active && !fs_stat(&shell_fs, "small.txt", &info) && info.size == EDIT_LIMIT);
 }
 int main(int argc, char **argv) {
     CHECK(argc == 3);
@@ -505,6 +592,7 @@ int main(int argc, char **argv) {
             expect_contents(path, seeds[i].bytes, (unsigned)seeds[i].size);
         }
         copy_checks();
+        editor_checks();
         process_checks();
         cmd("sync");
         unsigned synced_before = flushes;
@@ -537,6 +625,9 @@ int main(int argc, char **argv) {
         printf("PASS: AHCI ATA/DMA/flush, blank-disk refusal, FAT32 format, Chinese names, "
                "binary/recursive copy, move/delete, cancellation and HPX lifecycle.\n");
     } else if (!strcmp(argv[1], "settings-save")) {
+        expect_contents("/data/项目/编辑 测试.txt", "external!!", 10);
+        const char edited[] = "\xef\xbb\xbf" "你好\r\n二\r\nabc";
+        expect_contents("/data/项目/dos.txt", edited, sizeof edited - 1);
         CHECK(!writes && !strcmp(endpoint, "https://first.test/v1") && !responses);
         CHECK(!strcmp(model_name, "初始模型") && !*api_key && !remember_model_key);
         // A reader holds the committed file open. A failed replace must preserve its contents.

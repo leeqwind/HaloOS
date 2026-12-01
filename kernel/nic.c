@@ -1,4 +1,5 @@
 #include "halo.h"
+#include "netdiag.h"
 #include <intrin.h>
 #include "lwip/init.h"
 #include "lwip/netif.h"
@@ -151,8 +152,10 @@ void network_start(void) {
 void network_poll(void) {
     if (regs) {
         bool link = (reg(8) & 2) != 0;
-        if (link && !netif_is_link_up(&iface))
+        if (link && !netif_is_link_up(&iface)) {
             netif_set_link_up(&iface);
+            address_changed(&iface);
+        }
         if (!link && netif_is_link_up(&iface)) {
             netif_set_link_down(&iface);
             strcpy(netstatus, "Ethernet disconnected");
@@ -176,4 +179,6 @@ void network_poll(void) {
         }
     }
     sys_check_timeouts();
+    netif_poll_all();
+    ping_poll();
 }
