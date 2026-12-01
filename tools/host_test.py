@@ -1,0 +1,417 @@
+"""Exercise the kernel's client through a byte transport and an independent TLS/SSE peer."""
+
+import ctypes as C
+import json
+import os
+import ssl
+import struct
+import zlib
+
+from network_test import test_network
+from verify_iso import verify
+
+import build
+from context_test import test_context
+
+ROOT, B = build.ROOT, build.BUILD
+T = B / "test"
+
+
+def harness():
+    T.mkdir(exist_ok=True)
+    key = T / "fixture.key"
+    cert = T / "fixture.pem"
+    build.run(["pwsh", "-NoProfile", "-File", ROOT / "tests/certificate.ps1", T])
+    der = ssl.PEM_cert_to_DER_cert(cert.read_text())
+    expired = ssl.PEM_cert_to_DER_cert((T / "expired.pem").read_text())
+    roots = (B / "generated/roots.bin").read_bytes()[:-2]
+    roots += (
+        b"".join(len(c).to_bytes(2, "little") + c for c in (der, expired)) + b"\0\0"
+    )
+    obj = T / "fixture_data.obj"
+    obj.write_bytes(build.asset_object((B / "generated/font.bin").read_bytes(), roots))
+    bin, incs = build.toolchain()
+    vc = incs[0].parent
+    sdk = incs[1].parents[2]
+    version = incs[1].parent.name
+    include = [
+        ROOT / "include",
+        B / "generated",
+        build.LW / "src/include",
+        build.TLS / "include",
+        *incs,
+    ]
+    build.run(
+        [
+            bin / "cl.exe",
+            "/nologo",
+            "/c",
+            "/utf-8",
+            "/std:c11",
+            "/MT",
+            "/O1",
+            "/D_CRT_SECURE_NO_WARNINGS",
+            '/DMBEDTLS_CONFIG_FILE="halo_tls.h"',
+            *["/I" + str(v) for v in include],
+            "/Fo" + str(T / "host.obj"),
+            ROOT / "tests/host.c",
+        ]
+    )
+    for fixture in ("boot", "display", "power"):
+        build.run(
+            [
+                bin / "cl.exe",
+                "/c",
+                "/nologo",
+                "/MT",
+                "/std:c11",
+                *["/I" + str(v) for v in include],
+                "/Fo" + str(T / (fixture + "_fixture.obj")),
+                ROOT / "tests" / (fixture + ".c"),
+            ]
+        )
+    objects = [
+        T / "host.obj",
+        T / "boot_fixture.obj",
+        T / "display_fixture.obj",
+        T / "power_fixture.obj",
+        obj,
+        *[
+            B / "obj" / ("halo_" + n + ".obj")
+            for n in [
+                "boot",
+                "acpi",
+                "heap",
+                "keyboard",
+                "console",
+                "session",
+                "context",
+                "ui",
+                "text",
+                "json",
+                "wire",
+                "remote",
+                "format",
+            ]
+        ],
+        *sorted((B / "obj").glob("tls_*.obj")),
+    ]
+    dll = T / "halo_test.dll"
+    rsp = T / "host.rsp"
+    rsp.write_text(
+        "\n".join('"' + str(o.relative_to(ROOT)) + '"' for o in objects),
+        encoding="ascii",
+    )
+    libs = [
+        vc / "lib/x64",
+        sdk / "Lib" / version / "um/x64",
+        sdk / "Lib" / version / "ucrt/x64",
+    ]
+    build.run(
+        [
+            bin / "link.exe",
+            "/nologo",
+            "/dll",
+            "/opt:ref",
+            "/out:" + str(dll),
+            *["/libpath:" + str(p) for p in libs],
+            "@" + str(rsp),
+        ]
+    )
+    h = C.CDLL(str(dll))
+    for k in ("host_text", "host_status", "host_draft", "host_panel", "host_console"):
+        getattr(h, k).restype = C.c_char_p
+    h.host_frame.restype = C.POINTER(C.c_uint32)
+    assert h.host_boot_test()
+    print(
+        "PASS: native EFI loader fixture exercised bitmask GOP, memory map stride, ExitBootServices retry and kernel handoff."
+    )
+    h.host_init()
+    failure = h.host_power_test()
+    assert failure == 0, f"ACPI/UEFI power check failed at tests/power.c:{failure}"
+    print(
+        "PASS: synthetic ACPI RSDP/XSDT/RSDT, PM1a/b button latches, ACPI enable handshake, power key and UEFI reset types."
+    )
+    failure = h.host_display_test()
+    assert failure == 0, (
+        f"display write-watch check failed at tests/display.c:{failure}"
+    )
+    print(
+        "PASS: CLI typing, backspace and Pinyin update only editor rows in both GOP formats; unchanged frames produce zero display writes."
+    )
+    return h, key, cert
+
+
+def snapshot(h):
+    raw = C.string_at(h.host_frame(), 1024 * 768 * 4)
+    rgb = bytearray()
+    for y in range(768):
+        row = raw[y * 4096 : (y + 1) * 4096]
+        line = bytearray(3072)
+        for c in range(3):
+            line[c::3] = row[2 - c :: 4]
+        rgb.append(0)
+        rgb += line
+
+    def chunk(name, data):
+        return (
+            struct.pack(">I", len(data))
+            + name
+            + data
+            + struct.pack(">I", zlib.crc32(name + data))
+        )
+
+    (T / "chat.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 1024, 768, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rgb))
+        + chunk(b"IEND", b"")
+    )
+
+
+def take(h):
+    buf = C.create_string_buffer(131072)
+    return bytes(buf[: h.host_take(buf)])
+
+
+def inject(h, data):
+    for i in range(0, len(data), 11):
+        part = data[i : i + 11]
+        h.host_input(part, len(part))
+
+
+def send(h, s):
+    for ch in s:
+        h.host_key(ord(ch))
+    h.host_key(13)
+
+
+def response(mode):
+    records = (
+        [
+            {"type": "response.created"},
+            {"type": "response.output_text.delta", "delta": "你好，"},
+            {"type": "response.output_text.delta", "delta": "Halo！"},
+            {"type": "response.completed"},
+        ]
+        if mode == "responses"
+        else [
+            {"choices": [{"delta": {"role": "assistant"}}]},
+            {"choices": [{"delta": {"content": "你好，Halo！"}}]},
+            "[DONE]",
+        ]
+    )
+    sse = b": keepalive\r\n\r\n" + b"".join(
+        b"data: "
+        + (e if isinstance(e, str) else json.dumps(e, ensure_ascii=False)).encode()
+        + b"\r\n\r\n"
+        for e in records
+    )
+    body = b"".join(
+        f"{len(sse[i : i + 7]):x}\r\n".encode() + sse[i : i + 7] + b"\r\n"
+        for i in range(0, len(sse), 7)
+    )
+    return (
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/event-stream; charset=utf-8\r\n\r\n"
+        + body
+        + b"0\r\n\r\n"
+    )
+
+
+def run():
+    os.chdir(ROOT)
+    verify(B / f"HaloOS-{build.read_version()}-x86_64.iso", B / "BOOTX64.EFI")
+    h, key, cert = harness()
+    test_network()
+    # PS/2 set 1 make/break codes: F2, n, i, space, h, a, o, space.
+    for sc in [60, 49, 23, 57, 35, 30, 24, 57]:
+        h.host_scan(sc)
+        h.host_scan(sc | 128)
+    assert h.host_draft().decode() == "你好"
+    h.host_key(128)
+    assert h.host_draft() == b""
+    h.host_key(128)
+    assert h.host_draft().decode() == "你好"
+    h.host_key(129)
+    h.host_key(8)
+    h.host_key(8)
+    h.host_command(b"config endpoint http://fixture.local/v1/responses")
+    h.host_command(b"model test-model")
+    for i in range(10):
+        if i == 4:
+            h.host_key(128)
+        send(h, ("chat " if i >= 4 else "") + f"Turn {i}")
+        h.host_poll()
+        raw = take(h)
+        head, body = raw.split(b"\r\n\r\n", 1)
+        record = json.loads(body)
+        assert (
+            head.startswith(b"POST /v1/responses ")
+            and record["model"] == "test-model"
+            and record["stream"]
+            and not record["store"]
+        )
+        assert len(record["input"]) == 2 * i + 1
+        if i:
+            assert record["input"][-2]["content"] == "你好，Halo！"
+        inject(h, response("responses"))
+        h.host_poll()
+        assert not h.host_busy() and h.host_text().decode() == "你好，Halo！"
+        if i >= 4:
+            assert h.host_console(2) == f"> chat Turn {i}".encode()
+            assert h.host_console(0).decode() == "你好，Halo！"
+    assert h.host_count() == 20
+    snapshot(h)
+    send(h, "  config   key fixture-console-secret")
+    assert h.host_console(1) == b"> config key ********"
+    assert h.host_console(0) == b"API key set in memory"
+    send(h, "config key-save accidental-test-value")
+    assert h.host_console(1) == b"> config key-save ********"
+    send(h, "config key-clear")
+    send(h, "net")
+    assert h.host_console(1) == b"> net" and h.host_console(0) == b"test TCP transport"
+    send(h, "version")
+    assert h.host_console(1) == b"> version"
+    assert h.host_console(0).decode() == f"HaloOS {build.read_version()} (x86_64, UEFI)"
+    send(h, "invalid-command")
+    assert h.host_console(1) == b"> invalid-command"
+    assert h.host_console(0) == b"Unknown command. Type help"
+    send(h, "clear extra")
+    assert h.host_console(0) == b"Usage: clear" and h.host_console(2) is not None
+    h.host_key(134)  # PgUp
+    send(h, "clear")
+    assert h.host_console(0) is None and h.host_draft() == b""
+    h.host_key(134)
+
+    def body_pixels():
+        frame = h.host_frame()
+        return C.string_at(C.addressof(frame.contents) + 60 * 4096, 560 * 4096)
+
+    blank = struct.pack("<I", 0x101620) * (560 * 1024)
+    assert body_pixels() == blank
+    h.host_key(128)
+    assert h.host_count() == 20 and body_pixels() != blank
+    h.host_key(128)
+    send(h, "   ")
+    assert h.host_console(0) is None and body_pixels() == blank
+    print(
+        "PASS: CLI command/result order, streamed answers, masked keys, clear scrollback and framebuffer, preserved chat history."
+    )
+    h.host_command(b"config protocol chat")
+    for i in range(10):
+        send(h, f"chat continue {i}")
+        h.host_poll()
+        raw = take(h)
+        assert (
+            raw.startswith(b"POST /v1/chat/completions ")
+            and len(json.loads(raw.split(b"\r\n\r\n")[1])["messages"]) == 21 + 2 * i
+        )
+        inject(h, response("chat"))
+        h.host_poll()
+        assert h.host_text().decode() == "你好，Halo！" and not h.host_busy()
+    send(h, "chat cancel")
+    h.host_poll()
+    take(h)
+    h.host_key(27)
+    assert not h.host_busy() and h.host_status() == b"Cancelled"
+    send(h, "chat interrupt")
+    h.host_poll()
+    take(h)
+    h.host_input(None, 0)
+    h.host_poll()
+    assert b"interrupted" in h.host_status()
+    send(h, "chat denied")
+    h.host_poll()
+    take(h)
+    inject(h, b"HTTP/1.1 401 Unauthorized\r\n\r\n")
+    h.host_poll()
+    assert h.host_status() == b"HTTP 401"
+    h.host_command(b"config protocol responses")
+    send(h, "chat partial")
+    h.host_poll()
+    take(h)
+    first = b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: {"type":"response.output_text.delta","delta":"\\u4e2d\\ud83d\\ude00"}\n\n'
+    inject(h, first)
+    h.host_poll()
+    assert h.host_busy() and h.host_text().decode() == "中😀"
+    h.host_key(128)
+    assert h.host_busy()
+    h.host_key(128)
+    h.host_key(27)
+    send(h, "chat recover")
+    h.host_poll()
+    body = json.loads(take(h).split(b"\r\n\r\n")[1])
+    assert all(m["content"] not in ("partial", "中😀") for m in body["input"])
+    inject(
+        h,
+        b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: {"type":"response.failed","response":{"error":{"message":"quota"}}}\n\n',
+    )
+    h.host_poll()
+    assert not h.host_busy() and h.host_status() == b"quota"
+    baseline_free = h.host_heap_free()
+    assert baseline_free == 16 * 1024 * 1024 - 32
+    after_trust_init = None
+    for hostname, certfile, keyfile, valid in [
+        ("wrong.local", cert, key, False),
+        ("fixture.local", T / "expired.pem", key, False),
+        ("fixture.local", T / "foreign.pem", T / "foreign.key", False),
+        ("fixture.local", cert, key, True),
+    ]:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certfile, keyfile)
+        h.host_command(("config endpoint https://" + hostname + "/v1").encode())
+        h.host_command(b"config key fixture-token")
+        send(h, "chat TLS")
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        server = ctx.wrap_bio(incoming, outgoing, server_side=True)
+        done = False
+        request = b""
+        for i in range(600):
+            h.host_poll()
+            payload = take(h)
+            if payload:
+                incoming.write(payload)
+            try:
+                if not done:
+                    server.do_handshake()
+                    done = True
+                request += server.read(16384)
+            except ssl.SSLWantReadError:
+                pass
+            except ssl.SSLError:
+                if valid:
+                    raise
+            if b"\r\n\r\n" in request:
+                hdr, body = request.split(b"\r\n\r\n", 1)
+                length = int(
+                    next(
+                        line.split(b":")[1]
+                        for line in hdr.splitlines()
+                        if line.startswith(b"Content-Length:")
+                    )
+                )
+                if len(body) == length:
+                    assert valid and b"Authorization: Bearer fixture-token" in hdr
+                    assert json.loads(body)["input"][-1]["content"] == "TLS"
+                    server.write(response("responses"))
+                    request = b""
+            inject(h, outgoing.read())
+            if not h.host_busy():
+                break
+        if valid:
+            assert (
+                h.host_status() == b"Ready" and h.host_text().decode() == "你好，Halo！"
+            ), h.host_status()
+        else:
+            assert b"certificate" in h.host_status(), h.host_status()
+        if after_trust_init is None:
+            after_trust_init = h.host_heap_free()
+        assert h.host_heap_free() == after_trust_init
+    print(
+        "PASS: Pinyin key events, draft switching, ten shared turns, both API paths, chunked SSE, cancellation, disconnect, 401, trusted TLS, wrong hostname, expiry, untrusted issuer, recovery."
+    )
+    test_context(h, send, take)
+
+
+if __name__ == "__main__":
+    run()
