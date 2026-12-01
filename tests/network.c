@@ -3,6 +3,10 @@
 #include "netdiag.h"
 #include "console.h"
 #include <windows.h>
+void fixture_shell(void);
+void fixture_drain(void);
+void fixture_heap(void);
+bool os_command(const char *);
 #define API __declspec(dllexport)
 volatile u64 ticks;
 unsigned revision;
@@ -38,6 +42,8 @@ API int nic_setup(void) {
     bar[0x5400 / 4] = 0x33221102;
     bar[0x5404 / 4] = 0x80005544;
     bar[8 / 4] = 2;
+    fixture_heap();
+    fixture_shell();
     network_start();
     return 1;
 }
@@ -64,10 +70,12 @@ API void nic_give(const u8 *src, u16 n) {
     d[12] = 3;
     rx_next = (rx_next + 1) % 64;
     network_poll();
+    fixture_drain();
 }
 API void nic_step(void) {
     ticks++;
     network_poll();
+    fixture_drain();
 }
 API const char *nic_address(void) {
     return network_info();
@@ -75,12 +83,19 @@ API const char *nic_address(void) {
 API void nic_link(int up) {
     bar[2] = up ? 2 : 0;
     network_poll();
+    fixture_drain();
 }
 API void nic_config(const char *args) {
-    ifconfig_command(args);
+    char line[512] = "ifconfig ";
+    append(line, sizeof line, args);
+    os_command(line);
+    fixture_drain();
 }
 API void nic_ping(const char *args) {
-    ping_command(args);
+    char line[512] = "ping ";
+    append(line, sizeof line, args);
+    os_command(line);
+    fixture_drain();
 }
 API unsigned nic_lines(void) {
     return console_count;

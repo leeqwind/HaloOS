@@ -76,6 +76,14 @@ int task_spawn(u32 parent, const char *cwd, const char *path, const HaloArgs *ar
     int fd = fs_open(&t->fs, path, H_RDONLY, false);
     if (fd < 0)
         return fd;
+    FileHandle *h = &t->fs.handles[fd];
+    if (parent == shell_pid && h->kind == 3)
+        t->grants = seeds[h->asset].grants;
+    // Keep one slot available for inspecting or stopping jobs when ordinary slots are full.
+    if (t == &tasks[TASKS - 1] && !(t->grants & GRANT_JOBS)) {
+        fs_close(&t->fs, fd);
+        return H_LIMIT;
+    }
     void *image = heap_alloc(info.size);
     rc = image ? fs_transfer(&t->fs, fd, image, info.size, false) : H_LIMIT;
     int closed = fs_close(&t->fs, fd);
@@ -100,6 +108,8 @@ void task_exit(Task *t, int code) {
     t->state = FINISHING;
 }
 int task_kill(u32 pid) {
+    if (pid && pid == shell_pid)
+        return H_DENIED;
     Task *t = task_find(pid);
     if (!t)
         return H_NOENT;
@@ -138,8 +148,10 @@ int task_reap(Task *t) {
             w->state = READY;
         }
     }
+    terminal_task_exit(t->pid);
     shell_finished(t->pid, t->exit_code);
     t->state = UNUSED;
+    t->pid = 0;
     return rc;
 }
 bool process_poll(void) {
@@ -182,6 +194,19 @@ bool process_poll(void) {
             t->state = SLEEPING;
             t->frame.rax = 0;
             break;
+        case H_FOREGROUND_WAIT: {
+            Task *child = task_find((u32)t->frame.rdx);
+            if (t->pid != shell_pid) {
+                t->frame.rax = H_DENIED;
+                break;
+            }
+            if (child && child->detached) {
+                t->frame.rax = 0;
+                break;
+            }
+            t->frame.rax = (u64)(int64_t)task_wait(t, (u32)t->frame.rdx);
+            break;
+        }
         case H_WAIT:
             t->frame.rax = (u64)(int64_t)task_wait(t, (u32)t->frame.rdx);
             break;

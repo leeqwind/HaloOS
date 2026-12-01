@@ -1,7 +1,7 @@
 #pragma once
 #include "storage.h"
 #include "console.h"
-enum { TASKS = 8, PAGE = 4096, USER_PAGES = 512, STACK_PAGES = 24 };
+enum { TASKS = 10, PAGE = 4096, USER_PAGES = 512, STACK_PAGES = 24 };
 #define USER_END (HPX_BASE + (u64)USER_PAGES * PAGE)
 typedef struct {
     u64 r15, r14, r13, r12, r11, r10, r9, r8, rdi, rsi, rbp, rbx, rdx, rcx, rax, vector, error, rip,
@@ -10,21 +10,20 @@ typedef struct {
 typedef struct {
     __declspec(align(4096)) u64 root[512], pdpt[512], pd[512], pt[512];
 } AddressSpace;
-typedef enum { UNUSED, READY, SLEEPING, WAIT_IO, WAIT_CHILD, FINISHING } TaskState;
+typedef enum { UNUSED, READY, SLEEPING, WAIT_IO, WAIT_CHILD, FINISHING, WAIT_INPUT } TaskState;
 typedef struct {
     AddressSpace space;
     __declspec(align(16)) u8 fx[512], kernel_stack[16384];
     UserFrame frame;
     FsClient fs;
-    u32 pid, parent, waiting;
+    u32 pid, parent, waiting, grants;
     TaskState state;
-    bool in_service, cancel;
+    bool in_service, cancel, detached, background;
     u64 wake, slices;
     int exit_code;
     char name[96];
 } Task;
 extern Task tasks[TASKS];
-extern FsClient shell_fs;
 extern bool process_enabled;
 extern u64 system_root;
 void process_init(void);
@@ -51,3 +50,9 @@ void user_cpu_init(void);
 void set_trap(unsigned vector, void (*fn)(void), bool user);
 void worker_start(void);
 bool os_command(const char *);
+
+extern u32 shell_pid, tty_foreground;
+void terminal_task_exit(u32 pid);
+int tool_service(Task *t);
+void start_shell(void);
+int replace_from_user(Task *, u64 path, u64 request);

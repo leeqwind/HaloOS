@@ -1,3 +1,5 @@
+// Usage: parent CHILD_PATH
+// Seed: 1
 #include "../sdk/halo.h"
 
 // The child receives its own PID, address space and handles, and inherits this directory.

@@ -31,7 +31,29 @@ enum HaloOp {
     H_STAGE,
     H_COMMIT,
     H_CHECK_REMOVE,
-    H_KILL
+    H_KILL,
+    H_SHELL_LINE,
+    H_LAUNCH,
+    H_CLEAR,
+    H_TASK_INFO,
+    H_DISK_INFO,
+    H_DISK_ARM,
+    H_DISK_INIT,
+    H_DISK_SEED,
+    H_POWER,
+    H_SESSION,
+    H_SYSTEM_INFO,
+    H_TTY_OPEN,
+    H_TTY_FRAME,
+    H_TTY_KEY,
+    H_REALPATH,
+    H_REPLACE,
+    H_NET_CONFIG,
+    H_ECHO_START,
+    H_ECHO_NEXT,
+    H_ECHO_STOP,
+    H_DETACH,
+    H_FOREGROUND_WAIT
 };
 enum HaloError {
     H_INVALID = -1,
@@ -46,7 +68,8 @@ enum HaloError {
     H_BADIMAGE = -10,
     H_CANCELLED = -11,
     H_FAULT = -12,
-    H_CROSS_DEVICE = -13
+    H_CROSS_DEVICE = -13,
+    H_CHANGED = -14
 };
 enum HaloOpen { H_RDONLY, H_CREATE_NEW, H_TRUNCATE, H_APPEND };
 typedef struct {
@@ -66,3 +89,73 @@ HResult halo_call(uint64_t op, uint64_t a, uint64_t b, uint64_t c);
 #define call1(op, a) halo_call(op, HARG(a), 0, 0)
 #define call2(op, a, b) halo_call(op, HARG(a), HARG(b), 0)
 #define call3(op, a, b, c) halo_call(op, HARG(a), HARG(b), HARG(c))
+
+enum { HALO_ROWS = 56, HALO_COLS = 160, HALO_LINE_BYTES = HALO_COLS * 3 + 1 };
+enum { HALO_UP = 130, HALO_DOWN, HALO_LEFT, HALO_RIGHT, HALO_PAGEUP, HALO_PAGEDOWN };
+enum { HALO_TEXT_KEY = 0x110000 };
+typedef struct {
+    unsigned rows, columns;
+} HaloTermSize;
+typedef struct {
+    char title[HALO_PATH + 8], status[256], hint[128];
+    unsigned rows, cursor_row, cursor_col, insert;
+    char lines[HALO_ROWS][HALO_LINE_BYTES];
+} HaloFrame;
+typedef struct {
+    char magic[8], usage[180];
+} HaloHpxHelp;
+typedef struct {
+    unsigned pid, state;
+    uint64_t slices;
+    char name[96];
+} HaloTask;
+typedef struct {
+    uint64_t sectors;
+    unsigned ide, port;
+    char state[80];
+} HaloDisk;
+typedef struct {
+    uint64_t heap, memory, boot_ms;
+    char version[80], network[160], power[100], button[100];
+} HaloSystem;
+enum HaloGrant {
+    GRANT_DISK = 1,
+    GRANT_POWER = 2,
+    GRANT_NETWORK = 4,
+    GRANT_MODEL = 8,
+    GRANT_JOBS = 16
+};
+enum HaloSessionOp {
+    SESSION_CHAT,
+    SESSION_MODEL,
+    SESSION_CONFIG,
+    SESSION_SLASH,
+    SESSION_ENDPOINT,
+    SESSION_KEY,
+    SESSION_KEY_SAVE,
+    SESSION_KEY_CLEAR,
+    SESSION_SAVE,
+    SESSION_PROTOCOL
+};
+enum HaloNetOp { NET_SHOW, NET_DHCP, NET_STATIC, NET_V6_ADD, NET_V6_DEL };
+typedef struct {
+    char address[64], mask[64], gateway[64], dns[64];
+} HaloNetConfig;
+typedef struct {
+    unsigned up, link, mtu, mode, count;
+    unsigned char mac[6];
+    char address[16], mask[16], gateway[16], dns[192];
+    struct {
+        char address[64];
+        unsigned kind, state;
+    } v6[8];
+} HaloInterface;
+enum HaloEchoKind { ECHO_RESOLVING, ECHO_TARGET, ECHO_REPLY, ECHO_TIMEOUT, ECHO_ERROR, ECHO_DONE };
+typedef struct {
+    unsigned kind, sequence, ms;
+    char detail[100];
+} HaloEcho;
+typedef struct {
+    unsigned existed, before_size, after_size;
+    uint64_t before, after;
+} HaloReplace;

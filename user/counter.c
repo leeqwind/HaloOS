@@ -1,3 +1,5 @@
+// Usage: counter [forever]
+// Seed: 1
 #include "../sdk/halo.h"
 static volatile uint64_t count;
 int program(unsigned n, const char **v) {

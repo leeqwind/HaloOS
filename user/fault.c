@@ -1,3 +1,5 @@
+// Usage: fault
+// Seed: 1
 #include "../sdk/halo.h"
 #include <intrin.h>
 int program(unsigned n, const char **v) {

@@ -22,7 +22,8 @@ bool block_flush(unsigned drive);
 void worker_yield(void);
 void worker_checkpoint(void);
 typedef struct {
-    unsigned kind;
+    unsigned kind, offset;
+    int asset;
     union {
         FIL file;
         DIR dir;
@@ -38,6 +39,8 @@ typedef struct {
     const char *name;
     const unsigned char *bytes;
     size_t size;
+    bool seed_on_disk;
+    unsigned grants;
 } SeedFile;
 extern const SeedFile seeds[];
 extern const size_t seed_count;
@@ -67,5 +70,3 @@ bool fs_in_use(const char *path);
 bool stage_private(FsClient *caller, const char *path);
 bool fs_contains(const char *root, const char *path);
 const char *os_error(int code);
-void editor_open(FsClient *fs, const char *path);
-void editor_writeback(FsClient *fs);

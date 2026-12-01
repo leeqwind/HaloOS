@@ -9,8 +9,9 @@ static Volume volumes[DISKS];
 static unsigned volume_count;
 _Static_assert(DISKS == FF_VOLUMES && DISKS <= 10, "numeric FatFs drives");
 static const char *drive_names[] = {"0:", "1:", "2:", "3:", "4:", "5:", "6:", "7:"};
-static const char *mount_names[] = {"mounted /data", "mounted /data1", "mounted /data2",
-    "mounted /data3", "mounted /data4", "mounted /data5", "mounted /data6", "mounted /data7"};
+static const char *mount_names[] = {"mounted /data",  "mounted /data1", "mounted /data2",
+                                    "mounted /data3", "mounted /data4", "mounted /data5",
+                                    "mounted /data6", "mounted /data7"};
 static int find_disk(unsigned d) {
     for (unsigned v = 0; v < volume_count; v++)
         if (volumes[v].disk == d)
@@ -152,7 +153,8 @@ void fs_probe(void) {
         states[d] = inspect(d, &starts[d], &counts[d]);
         unsigned slot = scratch[sizeof mount_hint];
         rank[d] = memcmp(scratch, mount_hint, sizeof mount_hint) || slot >= DISKS ? 1
-                  : slot ? slot + 1 : 0;
+                  : slot                                                          ? slot + 1
+                                                                                  : 0;
     }
     for (unsigned order = 0; order <= DISKS; order++)
         for (unsigned d = 0; d < disk_count; d++) {
@@ -172,6 +174,8 @@ int fs_seed(void) {
     if (r != FR_OK && r != FR_EXIST)
         return H_IOERR;
     for (size_t i = 0; i < seed_count; i++) {
+        if (!seeds[i].seed_on_disk)
+            continue;
         FIL file;
         FILINFO info;
         char path[HALO_PATH] = "/bin/";
@@ -252,8 +256,7 @@ int fs_format(unsigned d) {
     unsigned backup = (unsigned)scratch[50] | ((unsigned)scratch[51] << 8);
     if (!backup || backup >= partition_size ||
         !block_io(d, first_sector + backup, 1, scratch, true) ||
-        !block_io(d, first_sector, 1, scratch, true) || !block_flush(d) ||
-        !mount_volume(v))
+        !block_io(d, first_sector, 1, scratch, true) || !block_flush(d) || !mount_volume(v))
         goto fail;
     if (v == 0 && fs_seed() < 0)
         goto fail;
@@ -285,7 +288,8 @@ int fs_sync(bool force_device_flush) {
     int rc = fs_flush_handles();
     for (unsigned v = 0; v < volume_count; v++) {
         unsigned d = volumes[v].disk;
-        if (!fs_volume_ready(v) || ((force_device_flush || disks[d].needs_flush) && !block_flush(d)))
+        if (!fs_volume_ready(v) ||
+            ((force_device_flush || disks[d].needs_flush) && !block_flush(d)))
             rc = H_IOERR;
     }
     return rc;

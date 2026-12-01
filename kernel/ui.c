@@ -1,5 +1,5 @@
 #include "session.h"
-#include "editor.h"
+
 #include "context.h"
 #include "console.h"
 #include "halo_version.h"
@@ -136,71 +136,29 @@ static void draw_candidates(int pad, int w, int h) {
         x += 45;
     }
 }
-static void draw_editor(int w, int h, int pad) {
-    int left = pad + 60;
-    unsigned rows = h > 155 ? (unsigned)(h - 155) / 20 + 1 : 1;
-    unsigned columns = w > left + pad + 16 ? (w - left - pad) / 8 : 2;
-    unsigned pos, cursor_line, cursor_col;
-    editor_viewport(rows, columns, &pos, &cursor_line, &cursor_col);
-    int x = label(pad, 21, "EDIT", 0x91cbb4, w - pad);
-    x = label(x + 14, 21, editor.path, 0xf0f3f7, w - pad - 20);
-    if (editor.dirty)
-        label(x + 8, 21, "*", 0x87dcb8, w - pad);
-    for (unsigned i = 0; i < rows; i++) {
-        int y = 67 + 20 * (int)i;
-        unsigned line = editor.top + i;
-        char num[12] = "";
-        format_uint(num, sizeof num, line + 1);
-        label(left - 12 - (int)strlen(num) * 8, y, num, line == cursor_line ? 0x87dcb8 : 0x9ba9bc,
-              left);
-        unsigned end = editor_line_end(pos), col = 0;
-        const char *s = editor.text + pos;
-        while (s < editor.text + end && col < editor.left + columns) {
-            unsigned ch = utf8_next(&s);
-            unsigned width = editor_cell_width(ch, col);
-            if (ch != '\t' && col >= editor.left && col + width <= editor.left + columns)
-                glyph(left + (int)(col - editor.left) * 8, y, ch, 0xd9dfea);
-            col += width;
-        }
-        if (line == cursor_line) {
-            bool insert = editor.mode == EDIT_INSERT;
-            rect(left + (int)(cursor_col - editor.left) * 8, insert ? y + 1 : y + 15,
-                 insert ? 2 : 8, insert ? 14 : 2, 0x87dcb8);
-        }
-        if (end == editor.length)
-            break;
-        pos = editor_next(end);
+static void draw_terminal_app(int w, int h, int pad) {
+    label(pad, 21, tty_frame.title, 0x91cbb4, w - pad);
+    for (unsigned i = 0; i < tty_frame.rows; i++)
+        label(pad, 67 + 20 * (int)i, tty_frame.lines[i], 0xd9dfea, w - pad);
+    if (tty_frame.cursor_row < tty_frame.rows && tty_frame.cursor_col < HALO_COLS) {
+        int x = pad + 8 * (int)tty_frame.cursor_col, y = 67 + 20 * (int)tty_frame.cursor_row;
+        rect(x, tty_frame.insert ? y + 1 : y + 15, tty_frame.insert ? 2 : 8,
+             tty_frame.insert ? 14 : 2, 0x87dcb8);
     }
     rect(pad, h - 68, w - 2 * pad, 1, 0x3d5063);
-    if (editor.mode == EDIT_COMMAND) {
-        x = label(pad, h - 56, ":", 0x91cbb4, w - pad);
-        x = label(x, h - 56, editor.command, 0xf0f3f7, w - pad);
-        rect(x + 1, h - 55, 2, 14, 0x87dcb8);
-    } else {
-        x = label(pad, h - 56, editor.mode == EDIT_INSERT ? "INSERT" : "NORMAL", 0x91cbb4, w - pad);
-        char location[48] = "Ln ";
-        format_uint(location, sizeof location, cursor_line + 1);
-        append(location, sizeof location, "  Col ");
-        format_uint(location, sizeof location, cursor_col + 1);
-        x = label(x + 16, h - 56, location, 0x9ba9bc, w - pad);
-        label(x + 16, h - 56, editor.notice, 0xf0f3f7, w - pad);
-    }
+    label(pad, h - 56, tty_frame.status, 0xf0f3f7, w - pad);
     if (*composition)
         draw_candidates(pad, w, h);
     else
-        label(pad, h - 29,
-              editor.mode == EDIT_INSERT
-                  ? (pinyin_on ? "拼音    F2 EN    Esc 普通模式" : "EN    F2 拼音    Esc 普通模式")
-                  : "i 插入    hjkl 移动    :w 保存    :q 退出",
-              0x9ba9bc, w - pad);
+        label(pad, h - 29, tty_frame.hint, 0x9ba9bc, w - pad);
 }
 static void paint_scene(void) {
     const int w = screen.width, h = screen.height, pad = 28;
     int rows = (h - 224) / 20;
     rect(0, 0, w, h, 0x101620);
     rect(0, 0, w, 59, 0x17212e);
-    if (editor.active) {
-        draw_editor(w, h, pad);
+    if (tty_owner && terminal) {
+        draw_terminal_app(w, h, pad);
         return;
     }
     int title_end = label(pad, 21, HALO_RELEASE, 0xf0f3f7, w - 400);

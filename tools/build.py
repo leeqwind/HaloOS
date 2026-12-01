@@ -234,6 +234,7 @@ def main():
     bin, incs = toolchain()
     seed_assets(bin, incs, ROOT, BUILD, run, save)
     sources = list((ROOT / "kernel").glob("*.c"))
+    sources += [ROOT / "sdk" / (name + ".c") for name in ("text", "strings", "errors")]
     sources += [FAT / "ff.c", FAT / "ffunicode.c", BUILD / "generated/seeds.c"]
     sources += (
         list((LW / "src/core").glob("*.c"))
@@ -288,7 +289,7 @@ def main():
                 [
                     bin / "cl.exe",
                     *args,
-                    *(["/Oi-"] if src.name == "crt.c" else []),
+                    *(["/Oi-"] if src.name in ("crt.c", "strings.c") else []),
                     "/Fo" + str(obj),
                     src,
                 ]

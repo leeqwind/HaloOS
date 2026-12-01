@@ -7,6 +7,7 @@ import ssl
 import struct
 import zlib
 
+from fixture_cpu import guest_objects, unicorn_root
 from network_test import test_network
 from verify_iso import verify
 
@@ -19,6 +20,8 @@ T = B / "test"
 
 def harness():
     T.mkdir(exist_ok=True)
+    global cpu_dlls
+    cpu_dlls = os.add_dll_directory(str(unicorn_root() / "lib"))
     key = T / "fixture.key"
     cert = T / "fixture.pem"
     build.run(["pwsh", "-NoProfile", "-File", ROOT / "tests/certificate.ps1", T])
@@ -72,6 +75,7 @@ def harness():
         )
     objects = [
         T / "host.obj",
+        *guest_objects(bin, incs),
         T / "boot_fixture.obj",
         T / "display_fixture.obj",
         T / "power_fixture.obj",
@@ -85,7 +89,7 @@ def harness():
                 "keyboard",
                 "console",
                 "session",
-                "editor",
+                "command_display",
                 "context",
                 "ui",
                 "text",

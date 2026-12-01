@@ -1,21 +1,5 @@
 #include "storage.h"
 static u32 next_temp;
-const char *os_error(int code) {
-    static const char *names[] = {"OK",
-                                  "invalid argument/path",
-                                  "not found",
-                                  "already exists",
-                                  "access denied",
-                                  "disk I/O error",
-                                  "disk full",
-                                  "resource busy",
-                                  "limit exceeded",
-                                  "not a directory",
-                                  "invalid HPX image",
-                                  "cancelled",
-                                  "process fault", "move across volumes requires copy"};
-    return code <= 0 && code >= H_CROSS_DEVICE ? names[-code] : "error";
-}
 static int result(FRESULT r) {
     switch (r) {
     case FR_OK:
@@ -52,6 +36,8 @@ static unsigned volume_id(const char *p) {
     return p[5] >= '1' && p[5] < '0' + DISKS ? (unsigned)(p[5] - '0') : 0;
 }
 bool fs_root(const char *p) {
+    if (fs_contains("/sys", p))
+        return !strcmp(p, "/sys") || !strcmp(p, "/sys/bin");
     return !p[5 + (volume_id(p) != 0)];
 }
 const char *fs_fatpath(const char *p, char out[HALO_PATH]) {
@@ -69,8 +55,57 @@ static bool add_component(char *dst, const char *s) {
     strcat(dst, s);
     return true;
 }
+static int asset_index(const char *p) {
+    if (!fs_contains("/sys/bin", p) || !p[8])
+        return -1;
+    for (size_t i = 0; i < seed_count; i++)
+        if (!strcmp(p + 9, seeds[i].name))
+            return (int)i;
+    return -1;
+}
+static bool image_path(const char *p) {
+    return fs_contains("/sys", p);
+}
+static int image_resolve(const char *cwd, const char *name, char out[HALO_PATH], bool missing) {
+    if (*name == '/') {
+        strcpy(out, "/sys");
+        name += 4;
+    } else
+        strcpy(out, cwd);
+    while (*name) {
+        while (*name == '/')
+            name++;
+        if (!*name)
+            break;
+        const char *start = name;
+        while (*name && *name != '/')
+            name++;
+        size_t n = name - start;
+        if (!fs_root(out))
+            return H_NOTDIR;
+        if (n == 1 && *start == '.')
+            continue;
+        if (n == 2 && start[0] == '.' && start[1] == '.') {
+            if (!strcmp(out, "/sys"))
+                return H_DENIED;
+            strcpy(out, "/sys");
+            continue;
+        }
+        size_t at = strlen(out);
+        if (at + n + 2 > HALO_PATH)
+            return H_LIMIT;
+        out[at++] = '/';
+        memcpy(out + at, start, n);
+        out[at + n] = 0;
+        if (!fs_root(out) && asset_index(out) < 0)
+            return missing && !*name ? H_DENIED : H_NOENT;
+    }
+    return 0;
+}
 int fs_path(FsClient *c, const char *name, char out[HALO_PATH], bool missing) {
     char fat[HALO_PATH];
+    if (image_path(name) || (*name != '/' && image_path(c->cwd) && *name))
+        return image_resolve(c->cwd, name, out, missing);
     if (!*name)
         return H_INVALID;
     if (*name == '/') {
@@ -145,6 +180,18 @@ static int handle(FsClient *c, bool dir, const char *path, unsigned mode) {
     for (int i = 0; i < OPEN_FILES; i++)
         if (!c->handles[i].kind) {
             FileHandle *h = c->handles + i;
+            if (image_path(p)) {
+                bool folder = fs_root(p);
+                if (mode != H_RDONLY)
+                    return H_DENIED;
+                if (dir != folder)
+                    return dir ? H_NOTDIR : H_DENIED;
+                h->kind = dir ? 4 : 3;
+                h->asset = asset_index(p);
+                h->offset = 0;
+                strcpy(h->path, p);
+                return i;
+            }
             FRESULT r = dir ? f_opendir(&h->obj.dir, fs_fatpath(p, fat))
                             : f_open(&h->obj.file, fs_fatpath(p, fat), modes[mode]);
             if (r != FR_OK)
@@ -162,12 +209,27 @@ int fs_close(FsClient *c, int fd) {
     if ((unsigned)fd >= OPEN_FILES || !c->handles[fd].kind)
         return H_INVALID;
     FileHandle *h = c->handles + fd;
+    if (h->kind >= 3) {
+        h->kind = 0;
+        return 0;
+    }
     FRESULT r = h->kind == 2 ? f_closedir(&h->obj.dir) : f_close(&h->obj.file);
     if (r == FR_OK)
         h->kind = 0;
     return result(r);
 }
 int fs_transfer(FsClient *c, int fd, void *buf, unsigned n, bool write) {
+    if ((unsigned)fd < OPEN_FILES && c->handles[fd].kind == 3) {
+        FileHandle *h = &c->handles[fd];
+        if (write)
+            return H_DENIED;
+        const SeedFile *f = seeds + h->asset;
+        if (n > f->size - h->offset)
+            n = (unsigned)f->size - h->offset;
+        memcpy(buf, f->bytes + h->offset, n);
+        h->offset += n;
+        return n;
+    }
     if ((unsigned)fd >= OPEN_FILES || c->handles[fd].kind != 1)
         return H_INVALID;
     UINT actual = 0;
@@ -180,6 +242,13 @@ int fs_transfer(FsClient *c, int fd, void *buf, unsigned n, bool write) {
     return (int)actual;
 }
 int fs_seek(FsClient *c, int fd, u32 offset) {
+    if ((unsigned)fd < OPEN_FILES && c->handles[fd].kind == 3) {
+        FileHandle *h = c->handles + fd;
+        if (offset > seeds[h->asset].size)
+            return H_INVALID;
+        h->offset = offset;
+        return 0;
+    }
     if ((unsigned)fd >= OPEN_FILES || c->handles[fd].kind != 1)
         return H_INVALID;
     FIL *f = &c->handles[fd].obj.file;
@@ -196,6 +265,23 @@ static void entry(HaloEntry *e, FILINFO *info) {
     strcpy(e->name, info->fname);
 }
 int fs_next(FsClient *c, int fd, HaloEntry *e) {
+    if ((unsigned)fd < OPEN_FILES && c->handles[fd].kind == 4) {
+        FileHandle *h = c->handles + fd;
+        *e = (HaloEntry){0};
+        if (!strcmp(h->path, "/sys")) {
+            if (h->offset)
+                return 0;
+            e->directory = 1;
+            strcpy(e->name, "bin");
+        } else {
+            if (h->offset >= seed_count)
+                return 0;
+            e->size = (unsigned)seeds[h->offset].size;
+            strcpy(e->name, seeds[h->offset].name);
+        }
+        h->offset++;
+        return 1;
+    }
     if ((unsigned)fd >= OPEN_FILES || c->handles[fd].kind != 2)
         return H_INVALID;
     FILINFO info;
@@ -216,6 +302,12 @@ int fs_stat(FsClient *c, const char *path, HaloEntry *e) {
     if (fs_root(p)) {
         *e = (HaloEntry){1};
         strcpy(e->name, p + 1);
+        return 0;
+    }
+    if (image_path(p)) {
+        const SeedFile *f = seeds + asset_index(p);
+        *e = (HaloEntry){0, (unsigned)f->size};
+        strcpy(e->name, f->name);
         return 0;
     }
     FILINFO info;
@@ -242,6 +334,8 @@ int fs_mkdir(FsClient *c, const char *path) {
     char fat[HALO_PATH];
     char p[HALO_PATH];
     int rc = fs_path(c, path, p, true);
+    if (!rc && image_path(p))
+        return H_DENIED;
     return rc < 0 ? rc : result(f_mkdir(fs_fatpath(p, fat)));
 }
 int fs_remove(FsClient *c, const char *path) {
@@ -250,6 +344,8 @@ int fs_remove(FsClient *c, const char *path) {
     int rc = fs_path(c, path, p, false);
     if (rc < 0)
         return rc;
+    if (image_path(p))
+        return H_DENIED;
     if (fs_root(p) || fs_in_use(p))
         return H_BUSY;
     return result(f_unlink(fs_fatpath(p, fat)));
@@ -263,6 +359,8 @@ int fs_move(FsClient *c, const char *src, const char *dst) {
     rc = fs_path(c, dst, b, true);
     if (rc < 0)
         return rc;
+    if (image_path(a) || image_path(b))
+        return H_DENIED;
     if (fs_contains(a, b) || fs_root(a) || fs_in_use(a))
         return H_DENIED;
     if (volume_id(a) != volume_id(b))
@@ -277,6 +375,8 @@ int fs_stage(FsClient *c, const char *dst, bool directory, char out[HALO_PATH]) 
     int rc = fs_path(c, dst, target, true);
     if (rc < 0)
         return rc;
+    if (image_path(target))
+        return H_DENIED;
     FILINFO info;
     FRESULT stat = f_stat(fs_fatpath(target, fat), &info);
     if (stat == FR_OK)

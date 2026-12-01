@@ -1,5 +1,5 @@
 #include "session.h"
-#include "editor.h"
+#include "../sdk/halo.h"
 #include "netdiag.h"
 #include "context.h"
 #include "console.h"
@@ -319,7 +319,6 @@ static bool setting(char *target, size_t cap, const char *value) {
     strcpy(target, value);
     return true;
 }
-typedef void (*CommandFn)(const char *);
 static void cmd_chat(const char *s) {
     if (!*s) {
         terminal = false;
@@ -338,16 +337,16 @@ static void cmd_model(const char *s) {
     } else
         status(*model_name ? model_name : "model <name>");
 }
-static void cmd_config(const char *s) {
-    if (!strncmp(s, "endpoint ", 9)) {
+static void cmd_config(unsigned action, const char *s) {
+    if (action == SESSION_ENDPOINT) {
         Url previous, parsed;
-        if (!parse_endpoint(s + 9, responses, &parsed)) {
+        if (!parse_endpoint(s, responses, &parsed)) {
             status("Invalid HTTP(S) base URL");
             return;
         }
         bool changed = *endpoint && parse_endpoint(endpoint, responses, &previous) &&
                        (previous.tls != parsed.tls || strcmp(previous.authority, parsed.authority));
-        if (!setting(endpoint, sizeof endpoint, s + 9))
+        if (!setting(endpoint, sizeof endpoint, s))
             return;
         settings_changed();
         if (changed && *api_key) {
@@ -356,14 +355,14 @@ static void cmd_config(const char *s) {
             status("Endpoint changed; set its API key");
         } else
             status(settings_status());
-    } else if (!strncmp(s, "key ", 4)) {
-        if (setting(api_key, sizeof api_key, s + 4)) {
+    } else if (action == SESSION_KEY) {
+        if (setting(api_key, sizeof api_key, s)) {
             if (remember_model_key)
                 settings_changed();
             remember_model_key = false;
             status("API key set in memory");
         }
-    } else if (!strcmp(s, "key-save")) {
+    } else if (action == SESSION_KEY_SAVE) {
         if (!settings_has_disk()) {
             status("Saving a key requires a mounted /data disk");
             return;
@@ -375,18 +374,18 @@ static void cmd_config(const char *s) {
         remember_model_key = true;
         settings_changed();
         status("API key queued for plaintext storage on /data");
-    } else if (!strncmp(s, "key-save ", 9)) {
-        status("Use config key <key> first, then config key-save without arguments");
-    } else if (!strcmp(s, "key-clear")) {
+    } else if (action == SESSION_KEY_CLEAR) {
         memset(api_key, 0, sizeof api_key);
         remember_model_key = false;
         settings_changed();
         status("API key cleared");
-    } else if (!strcmp(s, "save")) {
+    } else if (action == SESSION_SAVE) {
         settings_changed();
         status(settings_status());
-    } else if (!strcmp(s, "protocol responses") || !strcmp(s, "protocol chat")) {
-        responses = !strcmp(s + 9, "responses");
+    } else if (action == SESSION_PROTOCOL) {
+        if (strcmp(s, "chat") && strcmp(s, "responses"))
+            return;
+        responses = !strcmp(s, "responses");
         settings_changed();
         status(settings_status());
     } else {
@@ -401,133 +400,66 @@ static void cmd_config(const char *s) {
         status(b);
     }
 }
-static void cmd_mem(const char *s) {
-    (void)s;
-    char b[128] = "Heap free ";
-    format_uint(b, sizeof b, heap_available() / 1024);
-    append(b, sizeof b, " KiB | EFI free at handoff ");
-    format_uint(b, sizeof b, conventional_bytes / 1024);
-    append(b, sizeof b, " KiB");
-    if (first_frame_ms) {
-        append(b, sizeof b, " | EFI to UI ");
-        format_uint(b, sizeof b, first_frame_ms);
-        append(b, sizeof b, " ms");
-    }
-    status(b);
-}
-static void cmd_net(const char *s) {
-    (void)s;
-    status(network_info());
-}
-static void cmd_version(const char *args) {
-    status(*args ? "Usage: version" : bios_boot ? HALO_RELEASE " (x86_64, BIOS)"
-                                                : HALO_RELEASE " (x86_64, UEFI)");
-}
-static void cmd_help(const char *s) {
-    (void)s;
-    console_line("edit PATH | ping [-6] [-c COUNT] HOST | ping stop");
-    console_line("ifconfig eth0 inet6 add|del ADDRESS/64");
-    console_line("ifconfig [eth0] | ifconfig eth0 static IP MASK [GW [DNS]] | ifconfig eth0 dhcp");
-    console_line("clear (clear console) | shutdown | reboot | power (firmware and button status)");
-    console_line("Model settings autosave to /data. config save | config key-save (plaintext) | "
-                 "config key-clear");
-    console_line("disk list | disk init ID | pwd | cd | ls | mkdir | touch | write | append | cat");
-    console_line("cp [-r] SRC DST | mv SRC DST | rm [-r] PATH | rmdir | run PATH [args] [&] "
-                 "| ps | kill/wait PID");
-    status("chat <text> | model <name> | config endpoint <url> | config protocol responses/chat | "
-           "config key <key> | net | mem | version");
-}
-static void cmd_clear(const char *args) {
-    if (*args) {
-        status("Usage: clear");
-        return;
-    }
-    console_clear();
-    scroll_rows = 0;
-    status(busy ? "生成中…" : "Ready");
-}
-static const struct {
-    const char *name;
-    CommandFn run;
-} commands[] = {{"chat", cmd_chat},
-                {"config", cmd_config},
-                {"model", cmd_model},
-                {"net", cmd_net},
-                {"mem", cmd_mem},
-                {"help", cmd_help},
-                {"ifconfig", ifconfig_command},
-                {"ping", ping_command},
-                {"clear", cmd_clear},
-                {"version", cmd_version}};
-static const char *skip_spaces(const char *s) {
-    while (*s == ' ')
-        s++;
-    return s;
-}
-const char *command_display(const char *s) {
-    const char *cmd = skip_spaces(s);
-    if (!strncmp(cmd, "config ", 7)) {
-        const char *args = skip_spaces(cmd + 7);
-        if (!strncmp(args, "key ", 4))
-            return "config key ********";
-        if (!strncmp(args, "key-save ", 9))
-            return "config key-save ********";
-    }
-    return s;
-}
-static bool session_command(const char *s) {
-    if (*s == '/')
-        return slash(s);
-    for (unsigned i = 0; i < sizeof commands / sizeof commands[0]; i++) {
-        size_t n = strlen(commands[i].name);
-        if (!strncmp(s, commands[i].name, n) && (!s[n] || s[n] == ' ')) {
-            if (commands[i].run == cmd_config || commands[i].run == cmd_model) {
-                if (!settings_ready()) {
-                    status("Loading model settings; try again shortly");
-                    return false;
-                }
-                if (busy) {
-                    status("Cancel generation before changing settings");
-                    return true;
-                }
-            }
-            commands[i].run(skip_spaces(s + n));
-            return true;
+int session_request(unsigned action, const char *s) {
+    if (action == SESSION_SLASH && *s != '/')
+        return H_INVALID;
+    if (action != SESSION_CHAT && action != SESSION_SLASH) {
+        if (!settings_ready() || busy) {
+            status(busy ? "Cancel generation before changing settings" : "Loading model settings");
+            return H_BUSY;
         }
     }
-    const char *error = "Unknown command. Type help";
-    if (terminal)
-        console_line(error);
-    else
-        status(error);
-    return true;
+    cli_command = terminal ? CLI_RUNNING : CLI_IDLE;
+    switch (action) {
+    case SESSION_CHAT:
+        cmd_chat(s);
+        break;
+    case SESSION_MODEL:
+        cmd_model(s);
+        break;
+    case SESSION_ENDPOINT:
+    case SESSION_KEY:
+    case SESSION_KEY_SAVE:
+    case SESSION_KEY_CLEAR:
+    case SESSION_SAVE:
+    case SESSION_PROTOCOL:
+    case SESSION_CONFIG:
+        cmd_config(action, s);
+        break;
+    case SESSION_SLASH:
+        slash(s);
+        break;
+    default:
+        cli_command = CLI_IDLE;
+        return H_INVALID;
+    }
+    if (cli_command == CLI_HAS_STATUS)
+        console_line(info);
+    cli_command = CLI_IDLE;
+    return 0;
 }
 bool command(const char *line) {
-    const char *s = skip_spaces(line);
-    if (!*s)
+    while (*line == ' ')
+        line++;
+    if (!*line)
         return true;
+    if (!os_command(line))
+        return false;
     if (terminal) {
         char echoed[INPUT_SIZE + 2] = "> ";
         append(echoed, sizeof echoed, command_display(line));
         console_line(echoed);
         scroll_rows = 0;
     }
-    if (os_command(s))
-        return true;
-    cli_command = terminal ? CLI_RUNNING : CLI_IDLE;
-    bool accepted = session_command(s);
-    if (cli_command == CLI_HAS_STATUS && console_count)
-        console_line(info);
-    cli_command = CLI_IDLE;
-    return accepted;
+    return true;
 }
 static void reset_comp(void) {
     composition[0] = 0;
     candidate_page = 0;
 }
 static void add_input(unsigned code) {
-    if (editor.active) {
-        editor_insert(code);
+    if (tty_owner && terminal) {
+        tty_input(HALO_TEXT_KEY + code);
         return;
     }
     char b[5] = {0};
@@ -572,7 +504,7 @@ static bool ime_key(int key) {
             return true;
         }
     }
-    if (pinyin_on && (editor.active || !shortcut_typing()) && key >= 'a' && key <= 'z') {
+    if (pinyin_on && (tty_owner || !shortcut_typing()) && key >= 'a' && key <= 'z') {
         size_t n = strlen(composition);
         if (n + 1 < sizeof composition) {
             composition[n] = (char)key;
@@ -585,9 +517,7 @@ static bool ime_key(int key) {
 }
 void app_key(int key) {
     revision++;
-    if (editor.active) {
-        if (editor.saving)
-            return;
+    if (tty_owner && terminal && key != KEY_MODE) {
         if (key == KEY_LANG) {
             pinyin_on = !pinyin_on;
             reset_comp();
@@ -596,8 +526,8 @@ void app_key(int key) {
         else if (*composition && key == 8) {
             composition[strlen(composition) - 1] = 0;
             candidate_page = 0;
-        } else if (editor.mode != EDIT_INSERT || !ime_key(key))
-            editor_key(key);
+        } else if (!tty_frame.insert || !ime_key(key))
+            tty_input(key);
         return;
     }
     if (key == KEY_MODE) {
@@ -625,7 +555,7 @@ void app_key(int key) {
             input[0] = 0;
             shortcut_index = 0;
             selected_by_arrow = false;
-        } else
+        } else if (!terminal || !cancel_foreground())
             model_backend.cancel();
         return;
     }

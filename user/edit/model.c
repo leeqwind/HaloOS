@@ -1,4 +1,4 @@
-#include "editor.h"
+#include "model.h"
 
 Editor editor;
 // One undo step groups the edits between entering and leaving insert mode.
@@ -192,14 +192,14 @@ void editor_key(int key) {
         editor.cursor = editor_line_start(editor.cursor);
         return;
     }
-    if (key == KEY_UP || (normal && key == 'k'))
+    if (key == HALO_UP || (normal && key == 'k'))
         vertical(false);
-    else if (key == KEY_DOWN || (normal && key == 'j'))
+    else if (key == HALO_DOWN || (normal && key == 'j'))
         vertical(true);
-    else if (key == KEY_LEFT || (normal && key == 'h')) {
+    else if (key == HALO_LEFT || (normal && key == 'h')) {
         if (at > editor_line_start(at))
             editor.cursor = previous(at);
-    } else if (key == KEY_RIGHT || (normal && key == 'l')) {
+    } else if (key == HALO_RIGHT || (normal && key == 'l')) {
         if (at < editor.length && !newline(at))
             editor.cursor = editor_next(at);
         normal_cursor();

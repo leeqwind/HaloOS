@@ -5,6 +5,7 @@ from ipaddress import IPv6Address
 import struct
 
 import build
+from fixture_cpu import guest_objects
 
 
 def test_network():
@@ -26,6 +27,8 @@ def test_network():
     )
     objects = [
         t / "network.obj",
+        *guest_objects(vc, inc, network=True),
+        build.BUILD / "obj/halo_heap.obj",
         build.BUILD / "obj/halo_nic.obj",
         build.BUILD / "obj/halo_netdiag.obj",
         build.BUILD / "obj/halo_netaddr.obj",

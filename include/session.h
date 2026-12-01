@@ -19,3 +19,5 @@ bool shortcut_typing(void);
 const Shortcut *shortcut_option(unsigned index);
 extern unsigned shortcut_index, panel_scroll;
 const char *session_panel(void);
+
+int session_request(unsigned action, const char *args);

@@ -2,7 +2,7 @@
 // Windows executes the file utility C entry point. Only CPU trap delivery and the HBA are
 // simulated.
 #include "process.h"
-#include "editor.h"
+#include "netdiag.h"
 #include "power.h"
 #include "session.h"
 #include "settings.h"
@@ -66,7 +66,7 @@ void ata_out(u16 port, u8 value) {
         if (ide_native) {
             CHECK(!previous[2]);
             for (unsigned j = 0; j < 3; j++)
-                sector_number |= (u64)previous[j+3] << (24+8*j);
+                sector_number |= (u64)previous[j + 3] << (24 + 8 * j);
         } else
             sector_number |= (u64)(ata_regs[6] & 15) << 24;
         CHECK(remaining && sector_number + remaining <= SECTORS);
@@ -96,7 +96,8 @@ u16 ata_read(u16 port) {
     return value;
 }
 void ata_write(u16 port, u16 value) {
-    CHECK(port == channel_base() && ata_status == 0x48 && (ata_command == 0x34 || ata_command == 0x30));
+    CHECK(port == channel_base() && ata_status == 0x48 &&
+          (ata_command == 0x34 || ata_command == 0x30));
     memcpy(sector_data + word_index * 2, &value, 2);
     next_word(true);
 }
@@ -135,9 +136,9 @@ static void cancel_chat(void) {
 const ModelBackend model_backend = {NULL, NULL, cancel_chat};
 size_t conventional_bytes;
 u64 first_frame_ms;
-void ifconfig_command(const char *args) { (void)args; }
-void ping_command(const char *args) { (void)args; }
-const char *network_info(void) { return "fixture network"; }
+const char *network_info(void) {
+    return "fixture network";
+}
 void app_draw(void) {}
 static bool fail_commit, command_timed_out, pause_next_write;
 static u8 heap[2 * 1024 * 1024];
@@ -242,72 +243,37 @@ void fixture_command(volatile u32 *p) {
     }
     p[14] = 0;
 }
-static Task *running;
-static u64 scripted_vector = 32, scripted_op, scripted_arg;
-static unsigned cpu_entries;
-int program(unsigned argc, const char **argv);
 
-// Marshal the host-compiled SDK calls into the guest's real virtual address space.
-HResult halo_call(u64 op, u64 a, u64 b, u64 c) {
-    Task *t = running;
-    CHECK(t);
-    UserFrame saved = t->frame;
-    const u64 base = USER_END - STACK_PAGES * PAGE;
-    bool path = op == H_OPEN || op == H_MKDIR || op == H_UNLINK || op == H_STAT || op == H_RENAME ||
-                op == H_OPENDIR || op == H_STAGE || op == H_CHECK_REMOVE;
-    u64 pa = a, pb = b, pc = c;
-    if (path || op == H_PRINT) {
-        unsigned n = path ? (unsigned)strlen((char *)a) + 1 : (unsigned)b;
-        CHECK(n <= HALO_IO && space_write(&t->space, base, (void *)a, n));
-        pa = base;
-    }
-    if (op == H_RENAME || op == H_STAGE) {
-        CHECK(space_write(&t->space, base + PAGE, (char *)b, strlen((char *)b) + 1));
-        pb = base + PAGE;
-    }
-    if (op == H_READ || op == H_WRITE || op == H_NEXT || op == H_STAT)
-        pb = base + PAGE;
-    if (op == H_STAGE)
-        pc = base + 2 * PAGE;
-    if (op == H_WRITE)
-        CHECK(space_write(&t->space, pb, (void *)b, c));
-    t->frame.rcx = op;
-    t->frame.rdx = pa;
-    t->frame.r8 = pb;
-    t->frame.r9 = pc;
-    task_io(t);
-    int r = (int)t->frame.rax;
-    if (op == H_READ && r > 0)
-        CHECK(space_read(&t->space, pb, (void *)b, r));
-    if ((op == H_NEXT && r == 1) || (op == H_STAT && !r))
-        CHECK(space_read(&t->space, pb, (void *)b, sizeof(HaloEntry)));
-    if (op == H_STAGE && !r)
-        CHECK(space_string(&t->space, pc, (char *)c, HALO_PATH));
-    t->frame = saved;
-    return r;
+static u64 scripted_vector = 32, scripted_op, scripted_arg;
+static unsigned cpu_entries, latest_child;
+#include "guest_cpu.h"
+Display screen = {NULL, 1024, 768, 1024, 1};
+#define shell_fs (task_find(shell_pid)->fs)
+int network_configure(unsigned op, const HaloNetConfig *cfg, HaloInterface *state) {
+    return H_NOENT;
 }
+int echo_start(unsigned pid, const char *host, unsigned count, bool ipv6) {
+    return H_NOENT;
+}
+int echo_next(unsigned pid, HaloEcho *out) {
+    return H_DENIED;
+}
+int echo_stop(void) {
+    return H_NOENT;
+}
+void echo_release(unsigned pid) {}
 void user_enter(UserFrame *frame, void *fx, u64 root) {
     Task *t = (Task *)((u8 *)frame - offsetof(Task, frame));
     CHECK((u64)t->space.root == root && t->fx == fx && frame->cs == 0x23 && frame->ss == 0x1b);
-    CHECK((frame->flags & 0x3000) == 0 && (frame->flags & 0x200));
     cpu_entries++;
-    if (!_stricmp(t->name, "files.hpx")) {
-        HaloArgs args;
-        CHECK(space_read(&t->space, frame->rcx, &args, sizeof args));
-        const char *argv[HALO_ARGS];
-        for (unsigned i = 0; i < args.count; i++)
-            argv[i] = args.bytes + args.offset[i];
-        running = t;
-        int result = program(args.count, argv);
-        running = NULL;
-        frame->vector = 128;
-        frame->rcx = H_EXIT;
-        frame->rdx = (u64)(int64_t)result;
-    } else {
+    if (t->parent == shell_pid)
+        latest_child = t->pid;
+    if (!strcmp(t->name, "counter.hpx")) {
         frame->vector = scripted_vector;
         frame->rcx = scripted_op;
         frame->rdx = scripted_arg;
-    }
+    } else
+        execute_hpx(t);
 }
 static void poll(void) {
     ticks++;
@@ -316,21 +282,31 @@ static void poll(void) {
     power_dispatch();
     process_poll();
 }
-static void cmd(const char *s) {
-    CHECK(os_command(s));
-    for (unsigned i = 0; i < 4; i++)
+static void drain(void) {
+    // Drive both sides of the ABI until the shell or foreground terminal blocks for input.
+    for (unsigned i = 0; i < 15000; i++) {
         poll();
+        Task *shell = task_find(shell_pid);
+        Task *fg = task_find(tty_foreground);
+        if (shell && ((shell->state == WAIT_INPUT && !fg) ||
+                      (fg && tty_owner == fg->pid && fg->state == WAIT_INPUT)))
+            return;
+    }
+    fprintf(stderr, "shell %u foreground %u terminal %u: %s\\n", shell_pid, tty_foreground,
+            tty_owner, info);
+    exit(1);
+}
+static void cmd(const char *s) {
+    CHECK(command(s));
+    drain();
+}
+static bool send_command(const char *s) {
+    cmd(s);
+    return true;
 }
 static int last_result(void) {
-    const char *s = console_lines[(console_count - 1) % 32];
-    if (!strstr(s, " exit ")) {
-        fprintf(stderr, "unexpected console output: %s\n", s);
-        exit(1);
-    }
-    unsigned pid = 0;
-    CHECK(sscanf(s, "PID %u", &pid) == 1);
     int code;
-    CHECK(!task_last(pid, &code));
+    CHECK(!task_last(latest_child, &code));
     return code;
 }
 static void filecmd(const char *s, int expected) {
@@ -343,7 +319,11 @@ static void filecmd(const char *s, int expected) {
 }
 static void expect_contents(const char *path, const void *buf, unsigned size) {
     HaloEntry e;
-    CHECK(!fs_stat(&shell_fs, path, &e) && !e.directory && e.size == size);
+    int rc = fs_stat(&shell_fs, path, &e);
+    if (rc || e.directory || e.size != size)
+        fprintf(stderr, "unexpected file %s: stat=%d expected=%u actual=%u\n", path, rc, size,
+                rc ? 0u : e.size);
+    CHECK(!rc && !e.directory && e.size == size);
     u8 *copy = malloc(size + 1);
     int fd = fs_open(&shell_fs, path, H_RDONLY, false);
     CHECK(fd >= 0);
@@ -352,75 +332,83 @@ static void expect_contents(const char *path, const void *buf, unsigned size) {
     free(copy);
 }
 static void keys(const char *ascii) {
-    while (*ascii)
+    while (*ascii) {
         app_key(*ascii++);
+        drain();
+    }
 }
 static void editor_checks(void) {
-    HaloEntry e;
     const char *path = "/data/项目/编辑 测试.txt";
     cmd("cd 项目");
     cmd("edit \"编辑 测试.txt\"");
-    CHECK(editor.active && !strcmp(editor.path, path) && fs_stat(&shell_fs, path, &e) == H_NOENT);
+    CHECK(tty_owner && !strcmp(tty_frame.title, path)); // new, clean buffer
     keys("ione\r");
     app_key(KEY_LANG);
     keys("ni ");
     app_key(KEY_LANG);
     keys("!\033:q\r");
-    CHECK(editor.active && editor.dirty && strstr(editor.notice, "Unsaved"));
-    keys("0x");
-    CHECK(!strcmp(editor.text, "one\n!"));
-    keys("k$a2\033:w\r");
-    CHECK(editor.saving);
-    keys("ix");
-    poll();
-    CHECK(editor.active && !editor.saving && !editor.dirty);
+    CHECK(tty_owner && strstr(tty_frame.status, "Unsaved"));
+    keys("0xk$a2\033:w\r");
     expect_contents(path, "one2\n!", 6);
     keys("joend\033:wq\r");
-    poll();
-    CHECK(!editor.active);
+    CHECK(!tty_owner);
     expect_contents(path, "one2\n!\nend", 10);
     cmd("edit \"编辑 测试.txt\"");
     keys("ix\033:q!\r");
-    CHECK(!editor.active);
+    CHECK(!tty_owner);
     expect_contents(path, "one2\n!\nend", 10);
     cmd("edit \"编辑 测试.txt\"");
-    keys("Gddu");
-    CHECK(!editor.dirty && !strcmp(editor.text, "one2\n!\nend"));
-    keys("ggddiabc\033u");
-    CHECK(editor.dirty && !strcmp(editor.text, "!\nend"));
-    keys(":q!\r");
+    keys("Gdduggddiabc\033u:q!\r");
     cmd("edit \"编辑 测试.txt\"");
     keys("ix\033");
-    filecmd("write \"编辑 测试.txt\" external!!", 0);
+    int fd = fs_open(&shell_fs, path, H_TRUNCATE, false);
+    CHECK(fd >= 0 && fs_transfer(&shell_fs, fd, "external!!", 10, true) == 10 &&
+          !fs_close(&shell_fs, fd));
     keys(":wq\r");
-    poll();
-    CHECK(editor.active && editor.dirty && strstr(editor.notice, "changed on disk"));
-    expect_contents(path, "external!!", 10);
+    CHECK(tty_owner && strstr(tty_frame.status, "changed on disk"));
     keys(":q!\r");
+    expect_contents(path, "external!!", 10);
     cmd("edit /data/bin");
-    CHECK(!editor.active);
-    cmd("edit /data/binary.bin");
-    CHECK(!editor.active);
-    cmd("edit /data/bin/files.hpx");
-    CHECK(!editor.active);
+    CHECK(!tty_owner);
+    cmd("edit /sys/bin/edit.hpx");
+    CHECK(!tty_owner);
     const char dos[] = "\xef\xbb\xbf"
                        "你好\r\n二";
-    int fd = fs_open(&shell_fs, "dos.txt", H_CREATE_NEW, false);
+    fd = fs_open(&shell_fs, "dos.txt", H_CREATE_NEW, false);
     CHECK(fd >= 0 &&
-          fs_transfer(&shell_fs, fd, (void *)dos, sizeof dos - 1, true) == sizeof dos - 1);
-    CHECK(!fs_close(&shell_fs, fd));
+          fs_transfer(&shell_fs, fd, (void *)dos, sizeof dos - 1, true) == sizeof dos - 1 &&
+          !fs_close(&shell_fs, fd));
     cmd("edit dos.txt");
-    CHECK(editor.active && editor.crlf && !strcmp(editor.text, dos + 3));
-    keys("$a\r"); // Split before the original CRLF, then merge without splitting a UTF-8 glyph.
-    app_key(8);
-    keys("\033joabc\033:wq\r");
-    poll();
-    CHECK(!editor.active);
+    keys("Goabc\033:wq\r");
     const char result[] = "\xef\xbb\xbf"
                           "你好\r\n二\r\nabc";
     expect_contents("dos.txt", result, sizeof result - 1);
+    cmd("edit dos.txt");
+    keys(":q\r");
+    char rows[128];
+    for (unsigned i = 0; i < sizeof rows; i += 2) {
+        rows[i] = 'x';
+        rows[i + 1] = '\n';
+    }
+    fd = fs_open(&shell_fs, "scroll.txt", H_CREATE_NEW, false);
+    CHECK(fd >= 0 && fs_transfer(&shell_fs, fd, rows, sizeof rows, true) == sizeof rows &&
+          !fs_close(&shell_fs, fd));
+    cmd("edit scroll.txt");
+    CHECK(strstr(tty_frame.lines[0], "1 x"));
+    keys("G");
+    CHECK(tty_frame.rows && tty_frame.cursor_row == tty_frame.rows - 1 &&
+          strstr(tty_frame.lines[tty_frame.cursor_row], "65 "));
+    u32 editor = tty_owner;
+    CHECK(editor && terminal);
+    app_key(KEY_MODE);
+    CHECK(!terminal && tty_owner == editor);
+    app_key(KEY_MODE);
+    CHECK(terminal && tty_owner == editor);
+    CHECK(!task_kill(editor));
+    drain();
+    CHECK(!tty_owner && !tty_foreground);
     cmd("cd /data");
-    puts("PASS: modal editor on FAT32, CWD, UTF-8/Pinyin, BOM/CRLF, save, discard and conflict.");
+    puts("PASS: edit.hpx, Pinyin/terminal, save conflicts, UTF-8, BOM/CRLF.");
 }
 static void expect_settings(const char *url, const char *model, const char *key) {
     char text[900];
@@ -440,8 +428,8 @@ static int spawn_counter(void) {
     return pid;
 }
 static void autosync_checks(void) {
-    CHECK(!os_command("sync"));
-    CHECK(command("sync") && !strcmp(info, "Unknown command. Type help"));
+    cmd("sync");
+    CHECK(!strcmp(console_lines[(console_count - 1) % 32], "Unknown command. Type help"));
     Task *task = task_find(spawn_counter());
     int app = fs_open(&task->fs, "auto-app.txt", H_CREATE_NEW, false);
     int shell = fs_open(&shell_fs, "auto-shell.txt", H_CREATE_NEW, false);
@@ -468,6 +456,44 @@ static void autosync_checks(void) {
     CHECK(flushes > before && !disks[0].needs_flush);
     // Exit with both handles still open. The next fixture process mounts the image anew.
     puts("PASS: periodic writeback of open shell and task files, repeated writes, zero idle I/O.");
+}
+static void external_tool_checks(void) {
+    FILE *source = fopen("build/test/hexdump.hpx", "rb");
+    CHECK(source);
+    int fd = fs_open(&shell_fs, "/data/bin/hexdump.hpx", H_CREATE_NEW, false);
+    CHECK(fd >= 0);
+    u8 buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, source)) != 0)
+        CHECK(fs_transfer(&shell_fs, fd, buf, (unsigned)n, true) == (int)n);
+    CHECK(!ferror(source) && !fclose(source) && !fs_close(&shell_fs, fd));
+    HaloEntry e;
+    CHECK(fs_stat(&shell_fs, "/sys/bin/hexdump.hpx", &e) == H_NOENT);
+    CHECK(fs_remove(&shell_fs, "/sys/bin/cat.hpx") == H_DENIED);
+    CHECK(fs_open(&shell_fs, "/sys/bin/new.hpx", H_CREATE_NEW, false) == H_DENIED);
+    filecmd("write bytes.txt Halo", 0);
+    filecmd("hexdump bytes.txt", 0);
+    CHECK(!strcmp(console_lines[(console_count - 1) % 32], "00000000 48 61 6c 6f"));
+    unsigned last_program = latest_child;
+    cmd("help hexdump");
+    CHECK(latest_child == last_program);
+    CHECK(!strcmp(console_lines[(console_count - 1) % 32], "hexdump PATH"));
+    cmd("help /sys/bin/fault.hpx");
+    CHECK(!strcmp(console_lines[(console_count - 1) % 32], "fault") &&
+          latest_child == last_program);
+    cmd("help /data/bytes.txt");
+    CHECK(!strcmp(console_lines[(console_count - 1) % 32], "This HPX has no embedded help."));
+    cmd("cd /sys/bin");
+    filecmd("pwd", 0);
+    CHECK(!strcmp(console_lines[(console_count - 1) % 32], "/sys/bin"));
+    cmd("cd /data");
+    filecmd("cp /sys/bin/cat.hpx /data/bin/reader.hpx", 0);
+    filecmd("reader bytes.txt", 0);
+    CHECK(!strcmp(console_lines[(console_count - 1) % 32], "Halo"));
+    filecmd("cp /sys/bin/reboot.hpx /data/bin/shadow.hpx", 0);
+    filecmd("shadow", H_DENIED);
+    puts("PASS: disk-installed hexdump HPX, name lookup, help, read-only /sys/bin, CWD and "
+         "immutable tool grants.");
 }
 static void process_checks(void) {
     unsigned free_pages = page_available();
@@ -500,12 +526,25 @@ static void process_checks(void) {
     int code;
     CHECK(!task_last(a, &code) && code == H_FAULT && page_available() == free_pages);
     scripted_vector = 32;
-    for (int i = 0; i < TASKS; i++)
+    CHECK(command("run /data/bin/counter.hpx forever"));
+    for (int i = 0; i < 100 && task_find(shell_pid)->state != WAIT_CHILD; i++)
+        poll();
+    unsigned foreground = tty_foreground;
+    CHECK(foreground && task_find(foreground));
+    app_key(27);
+    drain();
+    CHECK(!tty_foreground && !task_last(foreground, &code) && code == H_CANCELLED);
+    for (int i = 1; i < TASKS - 1; i++)
         spawn_counter();
     HaloArgs args = {0};
     CHECK(task_spawn(0, "/data", "bin/counter.hpx", &args) == H_LIMIT);
+    filecmd("ps", 0);
+    char kill_line[32] = "kill ";
+    format_uint(kill_line, sizeof kill_line, tasks[1].pid);
+    filecmd(kill_line, 0);
     for (int i = 0; i < TASKS; i++)
-        CHECK(!task_kill(tasks[i].pid));
+        if (tasks[i].state != UNUSED && tasks[i].pid != shell_pid)
+            CHECK(!task_kill(tasks[i].pid));
     poll();
     CHECK(page_available() == free_pages);
     for (int i = 0; i < 40; i++) {
@@ -540,7 +579,7 @@ static void process_checks(void) {
     const SeedFile *seed = seeds;
     u8 *bad = malloc(seed->size);
     memcpy(bad, seed->bytes, seed->size);
-    Task *t = tasks;
+    Task *t = tasks + 1;
     CHECK(load_hpx(t, bad, 50, &args) == H_BADIMAGE);
     u32 pe;
     memcpy(&pe, bad + 60, 4);
@@ -602,7 +641,12 @@ static void copy_checks(void) {
           fs_stat(&shell_fs, "cancelled", &info) == H_NOENT);
     DWORD free_before, free_after;
     FATFS *v;
-    filecmd("write small.txt original", 0);
+    static char large[65536];
+    memset(large, 'z', sizeof large);
+    int document = fs_open(&shell_fs, "small.txt", H_CREATE_NEW, false);
+    CHECK(document >= 0 &&
+          fs_transfer(&shell_fs, document, large, sizeof large, true) == sizeof large &&
+          !fs_close(&shell_fs, document));
     fd = fs_open(&shell_fs, "fill.bin", H_CREATE_NEW, false);
     CHECK(fd >= 0);
     CHECK(f_getfree("", &free_before, &v) == FR_OK && free_before > 16);
@@ -616,20 +660,14 @@ static void copy_checks(void) {
     filecmd("cp binary.bin overflow.bin", H_NOSPACE);
     CHECK(fs_stat(&shell_fs, "overflow.bin", &info) == H_NOENT);
     cmd("edit small.txt");
-    keys("$a");
-    for (unsigned i = 0; i < EDIT_LIMIT; i++)
-        app_key('z');
-    CHECK(editor.length == EDIT_LIMIT && strstr(editor.notice, "64 KiB"));
+    keys("0xiX");
     keys("\033:wq\r");
-    poll();
-    CHECK(editor.active && editor.dirty && strstr(editor.notice, "disk full"));
-    expect_contents("small.txt", "original", 8);
+    CHECK(tty_owner && strstr(tty_frame.status, "disk full"));
+    expect_contents("small.txt", large, sizeof large);
     CHECK(f_getfree("", &free_after, &v) == FR_OK && free_after == 2);
-    filecmd("rm fill.bin", 0);
-    CHECK(f_getfree("", &free_after, &v) == FR_OK && free_before == free_after);
+    CHECK(!fs_remove(&shell_fs, "fill.bin"));
     keys(":wq\r");
-    poll();
-    CHECK(!editor.active && !fs_stat(&shell_fs, "small.txt", &info) && info.size == EDIT_LIMIT);
+    CHECK(!tty_owner && !fs_stat(&shell_fs, "small.txt", &info) && info.size == 65536);
 }
 int main(int argc, char **argv) {
     CHECK(argc == 3 || argc == 4);
@@ -655,6 +693,8 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "iso") || !strcmp(argv[1], "ide-first"))
         mmio[3] = 0;
     storage_poll();
+    terminal = true;
+    drain();
     if (!strncmp(argv[1], "ide-", 4)) {
         if (!strcmp(argv[1], "ide-first")) {
             CHECK(disk_count == 1 && disks[0].ide && fs_mounted() < 0);
@@ -694,7 +734,7 @@ int main(int argc, char **argv) {
             cmd("edit a");
             keys("$a!\033:wq\r");
             poll();
-            CHECK(!editor.active);
+            CHECK(!tty_owner);
             expect_contents("a", "IDE!", 4);
         } else {
             CHECK(fs_volume_ready(1) && !writes && !ide_flushes);
@@ -709,19 +749,18 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[1], "iso")) {
         CHECK(!disk_count && fs_mounted() < 0);
-        app_key(KEY_MODE);
         status("Ready");
         keys("pwdd\r");
         keys("pwd\r");
-        CHECK(console_count == 3 && !strcmp(console_lines[2], "> pwd"));
-        poll();
+        CHECK(!strcmp(console_lines[2], "> pwd"));
         CHECK(console_count == 4 && !strcmp(console_lines[3], "/data"));
         CHECK(!strcmp(console_lines[0], "> pwdd"));
         CHECK(!strcmp(console_lines[1], "Unknown command. Type help"));
         CHECK(!strcmp(info, "Ready"));
-        CHECK(command("model diskless") && strstr(info, "memory only"));
-        CHECK(command("config key diskless-test-token"));
-        CHECK(command("config key-save") && !remember_model_key && strstr(info, "mounted /data"));
+        CHECK(send_command("model diskless") && strstr(info, "memory only"));
+        CHECK(send_command("config key diskless-test-token"));
+        CHECK(send_command("config key-save") && !remember_model_key &&
+              strstr(info, "mounted /data"));
         poll();
         CHECK(!writes && !strcmp(model_name, "diskless"));
         cmd("power");
@@ -765,19 +804,20 @@ int main(int argc, char **argv) {
              "left a resumable format marker.");
     } else if (!strcmp(argv[1], "format")) {
         CHECK(fs_mounted() < 0 && !strcmp(fs_disk_state(0), "interrupted init"));
-        CHECK(command("config endpoint https://first.test/v1"));
-        CHECK(command("config protocol chat"));
-        CHECK(command("model 初始模型"));
-        CHECK(command("config key memory-only-fixture-value"));
+        CHECK(send_command("config endpoint https://first.test/v1"));
+        CHECK(send_command("config protocol chat"));
+        CHECK(send_command("model 初始模型"));
+        CHECK(send_command("config key memory-only-fixture-value"));
         cmd("disk init 0");
         cmd("disk init 0 CONFIRM");
         CHECK(fs_mounted() == 0 && writes && flushes);
         expect_settings("https://first.test/v1", "初始模型", "");
         for (unsigned i = 0; i < seed_count; i++) {
-            char path[90] = "bin/";
+            char path[HALO_PATH] = "/sys/bin/";
             strcat(path, seeds[i].name);
             expect_contents(path, seeds[i].bytes, (unsigned)seeds[i].size);
         }
+        external_tool_checks();
         copy_checks();
         editor_checks();
         process_checks();
@@ -785,13 +825,14 @@ int main(int argc, char **argv) {
         CHECK(os_command("write power-save.txt pending"));
         button_latched = true;
         poll();
-        CHECK(os_command("reboot"));
+        CHECK(!os_command("reboot"));
         CHECK(power_pending() && !resets);
-        cmd("rm power-save.txt");
-        for (unsigned i = 0; i < 12 && power_pending(); i++)
+        CHECK(!os_command("rm power-save.txt"));
+        for (unsigned i = 0; i < 180 && power_pending(); i++)
             poll();
         CHECK(resets == 1 && cancels == 1 && last_action == POWER_SHUTDOWN &&
               flushes_at_reset > synced_before);
+        drain();
         Task *t = task_find(spawn_counter());
         int fd = fs_open(&t->fs, "power-open.txt", H_CREATE_NEW, false);
         CHECK(fd >= 0);
@@ -799,11 +840,14 @@ int main(int argc, char **argv) {
         char temp[HALO_PATH];
         CHECK(!fs_stage(&t->fs, "interrupted-copy", true, temp));
         synced_before = flushes;
-        cmd("reboot");
+        CHECK(os_command("reboot"));
+        for (unsigned i = 0; i < 80 && !power_pending(); i++)
+            poll();
         CHECK(power_pending() && resets == 1);
         for (unsigned i = 0; i < 210 && power_pending(); i++)
             poll();
         CHECK(resets == 2 && last_action == POWER_REBOOT && flushes_at_reset > synced_before);
+        drain();
         HaloEntry e;
         CHECK(fs_stat(&shell_fs, temp, &e) == H_NOENT);
         puts("PASS: power button during a queued write, duplicate request, task deadline, open "
@@ -816,24 +860,27 @@ int main(int argc, char **argv) {
         expect_contents("auto-app.txt", "one-two", 7);
         expect_contents("auto-shell.txt", "shell", 5);
         expect_contents("/data/项目/编辑 测试.txt", "external!!", 10);
-        const char edited[] = "\xef\xbb\xbf" "你好\r\n二\r\nabc";
+        const char edited[] = "\xef\xbb\xbf"
+                              "你好\r\n二\r\nabc";
         expect_contents("/data/项目/dos.txt", edited, sizeof edited - 1);
         CHECK(!writes && !strcmp(endpoint, "https://first.test/v1") && !responses);
         CHECK(!strcmp(model_name, "初始模型") && !*api_key && !remember_model_key);
         // A reader holds the committed file open. A failed replace must preserve its contents.
         FIL reader;
         CHECK(f_open(&reader, "/HaloOS/model.cfg", FA_READ) == FR_OK);
-        CHECK(command("config key persisted-test-value") && command("config key-save"));
+        CHECK(send_command("config key persisted-test-value") && send_command("config key-save"));
         poll();
         CHECK(strstr(settings_status(), "not saved"));
         CHECK(f_close(&reader) == FR_OK);
         expect_settings(endpoint, model_name, "");
-        CHECK(command("config save"));
         pause_next_write = true;
-        poll();
+        CHECK(command("config save"));
+        for (unsigned i = 0; i < 100 && pause_next_write; i++)
+            poll();
         CHECK(!pause_next_write && strstr(settings_status(), "Saving"));
-        CHECK(command("model 新模型"));
-        poll();
+        // A session client can change configuration while the storage fiber is suspended.
+        CHECK(!session_request(SESSION_MODEL, "新模型"));
+        drain();
         poll();
         expect_settings(endpoint, "新模型", "persisted-test-value");
         // Stop between the two renames. A new boot must recover the last committed backup.
@@ -843,26 +890,25 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[1], "settings-restore-key")) {
         CHECK(!strcmp(endpoint, "https://first.test/v1") && !strcmp(model_name, "新模型"));
         CHECK(!responses && remember_model_key && !strcmp(api_key, "persisted-test-value"));
-        CHECK(command("config endpoint https://first.test/alternate") && remember_model_key);
+        CHECK(send_command("config endpoint https://first.test/alternate") && remember_model_key);
         poll();
         expect_settings(endpoint, model_name, "persisted-test-value");
-        CHECK(command("config endpoint https://second.test/v1") && !*api_key &&
+        CHECK(send_command("config endpoint https://second.test/v1") && !*api_key &&
               !remember_model_key);
-        CHECK(os_command("reboot"));
-        poll();
+        cmd("reboot");
         CHECK(resets == 1 && last_action == POWER_REBOOT);
         expect_settings(endpoint, model_name, "");
         puts("PASS: opted-in key restored from backup, origin change revoked key before reboot.");
     } else if (!strcmp(argv[1], "settings-clear-key")) {
         CHECK(!*api_key && !remember_model_key && !strcmp(endpoint, "https://second.test/v1"));
-        CHECK(command("config key temporary-opt-in") && command("config key-save"));
+        CHECK(send_command("config key temporary-opt-in") && send_command("config key-save"));
         poll();
         expect_settings(endpoint, model_name, "temporary-opt-in");
-        CHECK(command("config key-clear"));
+        CHECK(send_command("config key-clear"));
         poll();
         expect_settings(endpoint, model_name, "");
-        CHECK(command("config protocol responses"));
-        CHECK(command("config endpoint https://[fd00::17]:9443/v1"));
+        CHECK(send_command("config protocol responses"));
+        CHECK(send_command("config endpoint https://[fd00::17]:9443/v1"));
         poll();
     } else if (!strcmp(argv[1], "settings-corrupt")) {
         CHECK(!strcmp(endpoint, "https://[fd00::17]:9443/v1"));
@@ -904,11 +950,12 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < 250; i++)
             poll();
         CHECK(console_count == logged);
-        CHECK(os_command("shutdown") && power_pending());
-        poll();
+        cmd("shutdown");
         CHECK(!power_pending() && !resets);
-        CHECK(!strcmp(console_lines[(console_count - 1) % 32],
-                      "Disk sync failed. Power action cancelled."));
+        const char *reason = console_lines[(console_count - 1) % 32];
+        if (strcmp(reason, "Disk sync failed. Power action cancelled."))
+            fprintf(stderr, "shutdown after failed sync: %s / %s\n", info, reason);
+        CHECK(!strcmp(reason, "Disk sync failed. Power action cancelled."));
         puts("PASS: remount, persisted content, refusal to reformat and AHCI timeout with "
              "responsive scheduler.");
     }

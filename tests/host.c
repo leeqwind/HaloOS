@@ -21,10 +21,8 @@ const char *settings_status(void) {
     return "Settings in memory only: no mounted /data";
 }
 void settings_changed(void) {}
-bool os_command(const char *s) {
-    (void)s;
-    return false;
-}
+void fixture_shell(void);
+void fixture_drain(void);
 volatile u64 ticks;
 u64 first_frame_ms;
 static u32 pixels[1024 * 768];
@@ -34,8 +32,6 @@ static struct tcp_pcb connection;
 static u8 outgoing[131072];
 static size_t count;
 static __declspec(align(16)) u8 heap[16 * 1024 * 1024];
-void ifconfig_command(const char *args) { (void)args; }
-void ping_command(const char *args) { (void)args; }
 const char *network_info(void) {
     return "test TCP transport";
 }
@@ -118,6 +114,7 @@ API void host_init(void) {
     network.flags = NETIF_FLAG_UP | NETIF_FLAG_LINK_UP;
     ip_addr_set_loopback(0, &network.ip_addr);
     screen = (Display){pixels, 1024, 768, 1024, 1};
+    fixture_shell();
     app_start();
 }
 API void host_ipv6_only(int enabled) {
@@ -133,6 +130,7 @@ API int host_endpoint_ok(const char *base) {
 }
 API void host_key(int k) {
     app_key(k);
+    fixture_drain();
 }
 API void host_scan(unsigned s) {
     int key = decode_scancode(s);
@@ -141,6 +139,7 @@ API void host_scan(unsigned s) {
 }
 API void host_command(const char *s) {
     command(s);
+    fixture_drain();
 }
 API void host_poll(void) {
     ticks++;

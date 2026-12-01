@@ -1,7 +1,5 @@
 #pragma once
-#include "halo.h"
-#include "../sdk/halo.h"
-
+#include "tool.h"
 enum { EDIT_LIMIT = 65536 };
 typedef enum { EDIT_NORMAL, EDIT_INSERT, EDIT_COMMAND } EditMode;
 typedef struct {

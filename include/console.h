@@ -8,3 +8,9 @@ extern bool console_started;
 void console_line(const char *s);
 void console_delta(const char *s);
 void console_clear(void);
+
+#include "../sdk/halo.h"
+extern HaloFrame tty_frame;
+extern unsigned tty_owner;
+bool cancel_foreground(void);
+void tty_input(unsigned key);

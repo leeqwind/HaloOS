@@ -1,4 +1,4 @@
-#include "halo.h"
+#include "tool.h"
 void append(char *dst, size_t cap, const char *s) {
     size_t n = strlen(dst);
     if (n >= cap)

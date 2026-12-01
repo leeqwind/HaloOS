@@ -2,13 +2,26 @@
 
 import json
 import struct
+import re
+
+
+def metadata(src, key, default):
+    match = re.search(r"^// " + key + r": (.+)$", src.read_text("utf8"), re.M)
+    return match[1] if match else default
 
 
 def build_app(bin, includes, src, out, root, run):
     sdk = root / "sdk"
     out.parent.mkdir(exist_ok=True, parents=True)
     objects = []
-    for name, f in (("app", src), ("runtime", sdk / "runtime.c")):
+    usage = metadata(src, "Usage", None)
+    sources = [
+        src,
+        *sorted(src.with_suffix("").glob("*.c")),
+        *(sdk / (n + ".c") for n in ("runtime", "strings", "text", "errors")),
+    ]
+    for f in sources:
+        name = f.stem
         obj = out.with_suffix("." + name + ".obj")
         run(
             [
@@ -18,7 +31,12 @@ def build_app(bin, includes, src, out, root, run):
                 "/std:c11",
                 "/utf-8",
                 "/O1",
-                "/Oi",
+                "/Oi-" if name == "strings" else "/Oi",
+                *(
+                    ['/DHALO_USAGE="' + usage + '"']
+                    if usage and name == "runtime"
+                    else []
+                ),
                 "/GS-",
                 "/Gs9999999",
                 "/Zl",
@@ -67,6 +85,11 @@ def build_app(bin, includes, src, out, root, run):
                 struct.pack_into("<I", image, record + 4, 0)
     struct.pack_into("<I", image, pe + 8, 0)
     struct.pack_into("<I", image, optional + 64, 0)
+    if usage:
+        encoded = usage.encode("utf8")
+        if len(encoded) >= 180:
+            raise ValueError(f"{src}: usage text exceeds the HPX help field")
+        image.extend(struct.pack("<8s180s", b"HPXHELP1", encoded))
     out.write_bytes(image)
 
 
@@ -82,9 +105,9 @@ def seed_assets(bin, includes, root, build, run, save):
         for start in range(0, len(b), 32):
             rows.append(",".join(str(v) for v in b[start : start + 32]) + ",")
         rows.append("};")
-        names.append(name)
+        names.append((name, metadata(src, "Seed", "0"), metadata(src, "Grant", "0")))
     rows.append("const SeedFile seeds[]={")
-    for index, name in enumerate(names):
+    for index, (name, seed, grant) in enumerate(names):
         symbol = "image_" + str(index)
         rows.append(
             "{"
@@ -93,6 +116,10 @@ def seed_assets(bin, includes, root, build, run, save):
             + symbol
             + ",sizeof "
             + symbol
+            + ","
+            + seed
+            + ","
+            + grant
             + "},"
         )
     rows += ["};", "const size_t seed_count=sizeof seeds/sizeof seeds[0];"]

@@ -1,15 +1,4 @@
-#include "halo.h"
-#include <intrin.h>
-#include <string.h>
-#pragma function(memset, memcpy)
-void *memset(void *dst, int value, size_t n) {
-    __stosb(dst, (unsigned char)value, n);
-    return dst;
-}
-void *memcpy(void *dst, const void *src, size_t n) {
-    __movsb(dst, src, n);
-    return dst;
-}
+#include "tool.h"
 extern int program(unsigned argc, const char **argv);
 void hpx_start(const HaloArgs *args) {
     const char *argv[HALO_ARGS];
@@ -18,7 +7,18 @@ void hpx_start(const HaloArgs *args) {
         call1(H_EXIT, H_INVALID);
     for (unsigned i = 0; i < n; i++)
         argv[i] = args->bytes + args->offset[i];
-    call1(H_EXIT, program(n, argv));
+#ifdef HALO_USAGE
+    if (n == 2 && !strcmp(argv[1], "--help")) {
+        print(HALO_USAGE);
+        call1(H_EXIT, 0);
+    }
+#endif
+    int rc = program(n, argv);
+#ifdef HALO_USAGE
+    if (rc == H_INVALID)
+        print("Usage: " HALO_USAGE);
+#endif
+    call1(H_EXIT, rc);
     for (;;) {
     }
 }
