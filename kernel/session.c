@@ -494,7 +494,11 @@ static bool session_command(const char *s) {
             return true;
         }
     }
-    status("Unknown command. Type help");
+    const char *error = "Unknown command. Type help";
+    if (terminal)
+        console_line(error);
+    else
+        status(error);
     return true;
 }
 bool command(const char *line) {

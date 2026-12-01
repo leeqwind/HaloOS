@@ -332,6 +332,10 @@ def run():
     send(h, "chat cancel")
     h.host_poll()
     take(h)
+    active_status = h.host_status()
+    send(h, "invalid-command")
+    assert h.host_busy() and h.host_status() == active_status
+    assert h.host_console(0) == b"Unknown command. Type help"
     h.host_key(27)
     assert not h.host_busy() and h.host_status() == b"Cancelled"
     send(h, "chat interrupt")

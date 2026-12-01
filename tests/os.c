@@ -555,13 +555,15 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "iso")) {
         CHECK(!disk_count && fs_mounted() < 0);
         app_key(KEY_MODE);
-        app_key('p');
-        app_key('w');
-        app_key('d');
-        app_key('\r');
-        CHECK(console_count == 1 && !strcmp(console_lines[0], "> pwd"));
+        status("Ready");
+        keys("pwdd\r");
+        keys("pwd\r");
+        CHECK(console_count == 3 && !strcmp(console_lines[2], "> pwd"));
         poll();
-        CHECK(console_count == 2 && !strcmp(console_lines[1], "/data"));
+        CHECK(console_count == 4 && !strcmp(console_lines[3], "/data"));
+        CHECK(!strcmp(console_lines[0], "> pwdd"));
+        CHECK(!strcmp(console_lines[1], "Unknown command. Type help"));
+        CHECK(!strcmp(info, "Ready"));
         CHECK(command("model diskless") && strstr(info, "memory only"));
         CHECK(command("config key diskless-test-token"));
         CHECK(command("config key-save") && !remember_model_key && strstr(info, "mounted /data"));
