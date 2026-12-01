@@ -430,7 +430,7 @@ static void cmd_help(const char *s) {
     console_line("Model settings autosave to /data. config save | config key-save (plaintext) | "
                  "config key-clear");
     console_line("disk list | disk init ID | pwd | cd | ls | mkdir | touch | write | append | cat");
-    console_line("cp [-r] SRC DST | mv SRC DST | rm [-r] PATH | rmdir | sync | run PATH [args] [&] "
+    console_line("cp [-r] SRC DST | mv SRC DST | rm [-r] PATH | rmdir | run PATH [args] [&] "
                  "| ps | kill/wait PID");
     status("chat <text> | model <name> | config endpoint <url> | config protocol responses/chat | "
            "config key <key> | net | mem | version");

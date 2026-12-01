@@ -25,7 +25,7 @@ static void report(int rc) {
     if (rc < 0)
         console_line(os_error(rc));
 }
-static void power_notice(const char *message) {
+static void system_notice(const char *message) {
     console_line(message);
     status(message);
 }
@@ -36,7 +36,7 @@ void power_request(PowerAction action) {
     if (power_pending() || (action != POWER_SHUTDOWN && action != POWER_REBOOT))
         return;
     if (!firmware_can_reset()) {
-        power_notice("UEFI ResetSystem unavailable");
+        system_notice("UEFI ResetSystem unavailable");
         return;
     }
     requested_power = action;
@@ -44,7 +44,7 @@ void power_request(PowerAction action) {
         ticks + 200; // Two seconds of normal scheduling before cancelling remaining tasks.
     stop_tasks = power_ready = false;
     model_backend.cancel();
-    power_notice(action == POWER_SHUTDOWN ? "Preparing shutdown..." : "Preparing reboot...");
+    system_notice(action == POWER_SHUTDOWN ? "Preparing shutdown..." : "Preparing reboot...");
 }
 void power_poll_button(void) {
     if (acpi_power_button(ticks))
@@ -53,28 +53,46 @@ void power_poll_button(void) {
 static void power_abort(const char *message) {
     requested_power = POWER_NONE;
     power_ready = stop_tasks = false;
-    power_notice(message);
+    system_notice(message);
 }
 void power_dispatch(void) {
     // Called on the main kernel stack after the storage worker has yielded.
     if (!power_ready)
         return;
-    power_notice(requested_power == POWER_SHUTDOWN ? "Powering off..." : "Rebooting...");
+    system_notice(requested_power == POWER_SHUTDOWN ? "Powering off..." : "Rebooting...");
     app_draw();
     firmware_reset(requested_power);
     power_abort("Firmware returned from ResetSystem. Power action failed.");
 }
-int fs_flush_handles(void) {
-    for (unsigned i = 0; i < TASKS; i++) {
-        if (tasks[i].state == UNUSED)
-            continue;
-        for (unsigned j = 0; j < OPEN_FILES; j++) {
-            FileHandle *h = tasks[i].fs.handles + j;
-            if (h->kind == 1 && f_sync(&h->obj.file) != FR_OK)
-                return H_IOERR;
-        }
+static int flush_client(FsClient *c) {
+    int rc = 0;
+    for (unsigned j = 0; j < OPEN_FILES; j++) {
+        FileHandle *h = c->handles + j;
+        // FatFs also tracks changes still entirely in a file's RAM buffer.
+        if (h->kind == 1 && f_sync(&h->obj.file) != FR_OK)
+            rc = H_IOERR;
     }
-    return 0;
+    return rc;
+}
+int fs_flush_handles(void) {
+    int rc = flush_client(&shell_fs);
+    for (unsigned i = 0; i < TASKS; i++) {
+        if (tasks[i].state != UNUSED && flush_client(&tasks[i].fs) < 0)
+            rc = H_IOERR;
+    }
+    return rc;
+}
+static void auto_sync(void) {
+    static u64 last_check;
+    static bool reported_failure;
+    if (power_pending() || ticks - last_check < 100)
+        return;
+    int rc = fs_sync(false);
+    last_check = ticks;
+    bool failed = rc < 0 && rc != H_NOENT;
+    if (failed && !reported_failure)
+        system_notice("Automatic disk sync failed. Check the data disk.");
+    reported_failure = failed;
 }
 static const char *arg(const HaloArgs *a, unsigned i) {
     return i < a->count ? a->bytes + a->offset[i] : "";
@@ -246,14 +264,6 @@ static void shell_job(HaloArgs *a) {
         report(a->count == 2 ? fs_cd(&shell_fs, arg(a, 1)) : H_INVALID);
         return;
     }
-    if (!strcmp(cmd, "sync")) {
-        int rc = fs_sync();
-        if (rc < 0)
-            report(rc);
-        else
-            console_line("Disk synchronized.");
-        return;
-    }
 }
 static bool background_jobs[8];
 static void launch(HaloArgs *a, bool bg) {
@@ -280,10 +290,10 @@ static void launch(HaloArgs *a, bool bg) {
 }
 static bool shell_builtin(const char *cmd) {
     return !strcmp(cmd, "disk") || !strcmp(cmd, "cd") || !strcmp(cmd, "pwd") ||
-           !strcmp(cmd, "sync") || !strcmp(cmd, "edit");
+           !strcmp(cmd, "edit");
 }
 bool os_command(const char *s) {
-    static const char *names[] = {"shutdown", "reboot", "power",  "disk", "pwd", "cd",    "sync",
+    static const char *names[] = {"shutdown", "reboot", "power",  "disk", "pwd", "cd",
                                   "run",      "ps",     "kill",   "wait", "ls",  "mkdir", "touch",
                                   "cat",      "write",  "append", "cp",   "mv",  "rm",    "rmdir", "edit"};
     bool found = false;
@@ -418,7 +428,7 @@ static int service_call(Task *t) {
             return H_INVALID;
         return 0;
     case H_SYNC:
-        return fs_sync();
+        return fs_sync(true);
     case H_COMMIT:
         return fs_commit(fs);
     }
@@ -517,6 +527,7 @@ static void work(void) {
         }
         editor_writeback(&shell_fs);
         settings_writeback();
+        auto_sync();
         if (power_pending() && !stop_tasks && ticks >= drain_deadline) {
             if (fs_flush_handles() < 0)
                 power_abort("Disk sync failed. Power action cancelled.");

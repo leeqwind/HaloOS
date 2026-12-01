@@ -53,7 +53,7 @@ int fs_cd(FsClient *c, const char *path);
 int fs_stage(FsClient *c, const char *dst, bool directory, char out[HALO_PATH]);
 int fs_commit(FsClient *c);
 int fs_release(FsClient *c);
-int fs_sync(void);
+int fs_sync(bool force_device_flush);
 int fs_power_sync(void);
 int fs_flush_handles(void);
 bool fs_in_use(const char *path);

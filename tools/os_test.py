@@ -100,6 +100,7 @@ def main():
             "iso",
             "interrupt",
             "format",
+            "autosync",
             "settings-save",
             "settings-restore-key",
             "settings-clear-key",

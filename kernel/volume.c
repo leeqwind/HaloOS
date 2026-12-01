@@ -166,7 +166,7 @@ int fs_seed(void) {
             return H_IOERR;
         }
     }
-    return fs_sync();
+    return fs_sync(true);
 }
 int fs_format(unsigned d) {
     if (d >= disk_count || !disks[d].online || active >= 0)
@@ -240,17 +240,21 @@ fail:
     active = -1;
     return H_IOERR;
 }
-int fs_sync(void) {
-    if (fs_mounted() < 0)
+int fs_sync(bool force_device_flush) {
+    if (active < 0)
         return H_NOENT;
+    if (fs_mounted() < 0)
+        return H_IOERR;
     int rc = fs_flush_handles();
     if (rc < 0)
         return rc;
-    return block_flush(active) ? 0 : H_IOERR;
+    if ((force_device_flush || disks[active].needs_flush) && !block_flush(active))
+        return H_IOERR;
+    return 0;
 }
 int fs_power_sync(void) {
     // An offline mounted volume is a sync failure. A machine booted with just the ISO is valid.
-    if (active >= 0 && fs_sync() < 0)
+    if (active >= 0 && fs_sync(true) < 0)
         return H_IOERR;
     for (unsigned i = 0; i < disk_count; i++)
         if (disks[i].needs_flush && !block_flush(i))

@@ -341,6 +341,36 @@ static int spawn_counter(void) {
     CHECK(pid > 0);
     return pid;
 }
+static void autosync_checks(void) {
+    CHECK(!os_command("sync"));
+    CHECK(command("sync") && !strcmp(info, "Unknown command. Type help"));
+    Task *task = task_find(spawn_counter());
+    int app = fs_open(&task->fs, "auto-app.txt", H_CREATE_NEW, false);
+    int shell = fs_open(&shell_fs, "auto-shell.txt", H_CREATE_NEW, false);
+    CHECK(app >= 0 && shell >= 0);
+    ticks += 100;
+    poll();
+    unsigned before = flushes;
+    CHECK(fs_transfer(&task->fs, app, "one", 3, true) == 3);
+    CHECK(fs_transfer(&shell_fs, shell, "shell", 5, true) == 5);
+    CHECK(flushes == before);
+    ticks += 98;
+    poll();
+    CHECK(flushes == before);
+    poll();
+    CHECK(flushes > before && !disks[0].needs_flush);
+    unsigned clean_reads = reads, clean_writes = writes;
+    before = flushes;
+    for (unsigned i = 0; i < 350; i++)
+        poll();
+    CHECK(flushes == before && reads == clean_reads && writes == clean_writes);
+    CHECK(fs_transfer(&task->fs, app, "-two", 4, true) == 4);
+    ticks += 100;
+    poll();
+    CHECK(flushes > before && !disks[0].needs_flush);
+    // Exit with both handles still open. The next fixture process mounts the image anew.
+    puts("PASS: periodic writeback of open shell and task files, repeated writes, zero idle I/O.");
+}
 static void process_checks(void) {
     unsigned free_pages = page_available();
     int a = spawn_counter(), b = spawn_counter();
@@ -594,7 +624,6 @@ int main(int argc, char **argv) {
         copy_checks();
         editor_checks();
         process_checks();
-        cmd("sync");
         unsigned synced_before = flushes;
         CHECK(os_command("write power-save.txt pending"));
         button_latched = true;
@@ -624,7 +653,11 @@ int main(int argc, char **argv) {
              "file sync and staged-copy cleanup before power dispatch.");
         printf("PASS: AHCI ATA/DMA/flush, blank-disk refusal, FAT32 format, Chinese names, "
                "binary/recursive copy, move/delete, cancellation and HPX lifecycle.\n");
+    } else if (!strcmp(argv[1], "autosync")) {
+        autosync_checks();
     } else if (!strcmp(argv[1], "settings-save")) {
+        expect_contents("auto-app.txt", "one-two", 7);
+        expect_contents("auto-shell.txt", "shell", 5);
         expect_contents("/data/项目/编辑 测试.txt", "external!!", 10);
         const char edited[] = "\xef\xbb\xbf" "你好\r\n二\r\nabc";
         expect_contents("/data/项目/dos.txt", edited, sizeof edited - 1);
@@ -700,12 +733,20 @@ int main(int argc, char **argv) {
         cmd("disk init 0");
         cmd("disk init 0 CONFIRM");
         CHECK(writes == before);
+        int fd = fs_open(&shell_fs, "auto-timeout.txt", H_CREATE_NEW, false);
+        CHECK(fd >= 0 && fs_transfer(&shell_fs, fd, "pending", 7, true) == 7);
         command_timed_out = true;
-        cmd("sync");
-        CHECK(os_command("shutdown") && power_pending());
+        ticks += 100;
         for (unsigned i = 0; i < 510; i++)
             poll();
         CHECK(!disks[0].online && fs_mounted() < 0);
+        CHECK(!strcmp(info, "Automatic disk sync failed. Check the data disk."));
+        unsigned logged = console_count;
+        for (unsigned i = 0; i < 250; i++)
+            poll();
+        CHECK(console_count == logged);
+        CHECK(os_command("shutdown") && power_pending());
+        poll();
         CHECK(!power_pending() && !resets);
         CHECK(!strcmp(console_lines[(console_count - 1) % 32],
                       "Disk sync failed. Power action cancelled."));
