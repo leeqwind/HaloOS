@@ -80,7 +80,7 @@ def test_context(h, send, take):
             answer(mode, f"answer-{i}")
         count = h.host_count()
         for result in ("cancelled", "", "界" * 1025, summary):
-            send(h, "/compact")
+            send(h, "/compact" if result == "cancelled" else "/retry")
             body = request()
             messages = body[field]
             if mode == "responses":
@@ -97,13 +97,19 @@ def test_context(h, send, take):
                 send(h, "/stop")
                 h.host_key(128)
             else:
+                if result == summary:
+                    answer(mode, "discard partial summary", False)
+                    h.host_input(None, 0)
+                    h.host_poll()
+                    h.host_advance(100)
+                    assert request() == body
                 answer(mode, result)
             assert not h.host_busy() and h.host_count() == count
             send(h, "/context")
             panel = h.host_panel().decode()
             assert (summary in panel) == (
                 result == summary
-            ) and "do not commit" not in panel
+            ) and "do not commit" not in panel and "discard partial summary" not in panel
             h.host_key(27)
         send(h, "//literal")
         messages = request()[field]
@@ -166,6 +172,11 @@ def test_context(h, send, take):
     original = request()
     assert original["messages"][0]["role"] == "system"
     error = b"HTTP/1.1 503 Unavailable\r\n\r\n"
+    for delay in (100, 200, 400, 800, 1600):
+        h.host_input(error, len(error))
+        h.host_poll()
+        h.host_advance(delay)
+        assert request() == original
     h.host_input(error, len(error))
     h.host_poll()
     assert (

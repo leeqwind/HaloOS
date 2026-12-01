@@ -44,4 +44,4 @@ For a private certificate authority, place its **public PEM certificate** at `co
 | TLS handshake or certificate validation fails | Check the hostname, certificate chain, guest clock, CA, and enabled server-side TLS suites. |
 | The service returns HTTP 401 or a model error | Inspect the endpoint, protocol, model ID, and key status with `config`. Set a new key after changing host, port, or URL scheme. |
 
-After correcting the endpoint or network, use `/retry` to resend the most recent failed question. [Model configuration](chat.md)
+An unavailable network, DNS or TCP connection failure, request timeout, premature end of a stream, or HTTP 408, 502, 503 or 504 triggers up to five automatic retries after the initial attempt. The delays are 1, 2, 4, 8 and 16 seconds. Use `/stop` to cancel during a wait. If all five retries fail, the status line offers `/retry` to start again. Certificate validation errors, HTTP 401 and model errors are reported immediately so you can correct the cause. [Model configuration](chat.md)

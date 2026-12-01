@@ -272,6 +272,107 @@ def response(mode):
     )
 
 
+def test_retries(h):
+    h.host_command(b"config endpoint http://fixture.local/v1")
+    h.host_key(128)  # From chat to the shell.
+    for mode in ("responses", "chat"):
+        send(h, "/new")
+        h.host_command(("config protocol " + mode).encode())
+        h.host_link(0)
+        send(h, "chat original")
+        h.host_poll()
+        assert h.host_busy() and b"1/5" in h.host_status() and not take(h)
+        h.host_link(1)
+        h.host_advance(100)
+        original = take(h)
+        event = (
+            {"type": "response.output_text.delta", "delta": "interrupted text"}
+            if mode == "responses"
+            else {"choices": [{"delta": {"content": "interrupted text"}}]}
+        )
+        stream = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+        inject(h, stream + b"data: " + json.dumps(event).encode() + b"\n\n")
+        h.host_poll()
+        assert h.host_text() == h.host_console(0) == b"interrupted text"
+        send(h, "net")
+        h.host_input(None, 0)
+        h.host_poll()
+        assert h.host_text() == b"" and h.host_console(0) == b"test TCP transport"
+        assert b"interrupted text" not in [h.host_console(i) for i in range(32)]
+        assert b"2/5" in h.host_status()
+        h.host_advance(200)
+        assert original.startswith(b"POST ") and take(h) == original
+        inject(h, response(mode))
+        h.host_reset_connection()  # Final event was queued before the TCP reset.
+        h.host_poll()
+        assert not h.host_busy() and h.host_count() == 2
+        assert h.host_console(0) == h.host_text() == "你好，Halo！".encode()
+
+    send(h, "chat unavailable")
+    h.host_poll()
+    original = take(h)
+    assert original.startswith(b"POST ") and h.host_count() == 4
+    # Count actual HTTP requests and check both sides of each backoff deadline.
+    for attempt, code in enumerate((408, 502, 503, 504, 503), 1):
+        inject(h, f"HTTP/1.1 {code} Unavailable\r\n\r\n".encode())
+        h.host_poll()
+        assert h.host_busy() and f"{attempt}/5".encode() in h.host_status()
+        h.host_advance(100 * 2 ** (attempt - 1) - 1)
+        assert not take(h)
+        h.host_poll()
+        assert take(h) == original
+    h.host_advance(12001)
+    assert not h.host_busy() and b"timed out" in h.host_status()
+    assert b"/retry" in h.host_console(0) and h.host_count() == 4
+    h.host_advance(15000)
+    assert not take(h)
+    send(h, "/retry")
+    h.host_poll()
+    assert take(h) == original and h.host_count() == 4
+    h.host_input(None, 0)
+    h.host_poll()
+    assert b"1/5" in h.host_status()
+    h.host_advance(100)
+    assert take(h) == original
+    inject(h, response("chat"))
+    h.host_poll()
+    assert not h.host_busy() and h.host_count() == 4
+    send(h, "chat cancel backoff")
+    h.host_poll()
+    assert take(h).count(b'"content":"unavailable"') == 1
+    inject(h, b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+              b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+    h.host_poll()
+    assert b"1/5" in h.host_status()
+    send(h, "/stop")
+    h.host_advance(15000)
+    assert not h.host_busy() and not take(h)
+    h.host_dns_failure(1)
+    send(h, "chat resolve")
+    h.host_poll()
+    assert b"1/5" in h.host_status() and not take(h)
+    h.host_dns_failure(0)
+    h.host_advance(100)
+    assert take(h).startswith(b"POST ")
+    h.host_reset_connection()
+    h.host_poll()
+    assert b"2/5" in h.host_status()
+    h.host_key(27)
+    h.host_command(b"config endpoint https://fixture.local/v1")
+    send(h, "chat TLS disconnect")
+    h.host_poll()
+    assert take(h).startswith(b"\x16")  # TLS handshake record.
+    h.host_input(None, 0)
+    h.host_poll()
+    assert b"1/5" in h.host_status()
+    h.host_advance(100)
+    assert take(h).startswith(b"\x16")
+    h.host_key(27)
+    assert not h.host_busy()
+    print("PASS: offline send, partial-stream rollback in both protocols, shell output preservation, "
+          "five timed replays, manual retry in place and cancellation during backoff.")
+
+
 def run():
     os.chdir(ROOT)
     verify(B / f"HaloOS-{build.read_version()}-x86_64.iso", B / "BOOTX64.EFI")
@@ -391,13 +492,15 @@ def run():
     take(h)
     h.host_input(None, 0)
     h.host_poll()
-    assert b"interrupted" in h.host_status()
+    assert h.host_busy() and b"interrupted" in h.host_status()
+    h.host_key(27)
+    assert not h.host_busy()
     send(h, "chat denied")
     h.host_poll()
     take(h)
     inject(h, b"HTTP/1.1 401 Unauthorized\r\n\r\n")
     h.host_poll()
-    assert h.host_status() == b"HTTP 401"
+    assert not h.host_busy() and h.host_status() == b"HTTP 401"
     h.host_command(b"config protocol responses")
     send(h, "chat partial")
     h.host_poll()
@@ -488,6 +591,7 @@ def run():
     )
     h.host_ipv6_only(0)
     test_context(h, send, take)
+    test_retries(h)
 
 
 if __name__ == "__main__":

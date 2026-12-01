@@ -14,7 +14,7 @@ bool busy, terminal, pinyin_on, responses = true;
 char input[INPUT_SIZE], composition[16], info[320];
 char endpoint[320], model_name[120], api_key[260];
 static char saved_chat[INPUT_SIZE], saved_cli[INPUT_SIZE];
-static bool oversized, has_prompt, console_reply;
+static bool oversized, has_prompt, console_reply, retry_manual_summary;
 // A command can update the status several times. Record its final feedback once.
 static enum { CLI_IDLE, CLI_RUNNING, CLI_HAS_STATUS } cli_command;
 typedef struct {
@@ -68,11 +68,27 @@ void reply_delta(const char *s) {
         revision++;
     }
 }
-void reply_end(bool ok, const char *detail) {
+void reply_restart(void) {
+    if (context_is_compacting()) {
+        context_reset_draft();
+        return;
+    }
+    if (has_prompt) {
+        Message *answer = &history[message_count - 1];
+        if (*answer->text && console_reply)
+            console_discard_reply();
+        answer->text[0] = 0;
+        oversized = false;
+        revision++;
+    }
+}
+void reply_end(ReplyResult result, const char *detail) {
     if (!busy)
         return;
+    bool ok = result == REPLY_COMPLETE;
     if (context_is_compacting()) {
         const char *error = context_finish(ok);
+        retry_manual_summary = !has_prompt && (!ok || error);
         if (ok && !error && has_prompt) {
             context_plan(history[message_count - 2].text, false);
             if (model_backend.begin())
@@ -87,11 +103,11 @@ void reply_end(bool ok, const char *detail) {
         } else {
             char message[320] = "";
             append(message, sizeof message, error ? error : "摘要未更新，已保留原文");
-            append(message, sizeof message, has_prompt ? "。用 /retry 重试" : "。用 /compact 重试");
             if (!error) {
                 append(message, sizeof message, " · ");
                 append(message, sizeof message, detail);
             }
+            append(message, sizeof message, "。用 /retry 重试");
             status(message);
             detail = info;
         }
@@ -116,13 +132,19 @@ void reply_end(bool ok, const char *detail) {
     has_prompt = false;
     if (oversized)
         status("Reply exceeded 16 KiB; omitted from future context");
-    else if (detail != info)
+    else if (detail != info) {
         status(detail);
-    if (console_reply && (!ok || oversized) && cli_command == CLI_IDLE)
-        console_line(info);
+        if (result == REPLY_RETRIES_EXHAUSTED)
+            append(info, sizeof info, "。用 /retry 重试");
+    }
+    if (console_reply) {
+        console_finish_reply();
+        if ((!ok || oversized) && cli_command == CLI_IDLE)
+            console_line(info);
+    }
     console_reply = false;
 }
-static bool submit(const char *s) {
+static bool submit(const char *s, bool reuse_turn) {
     if (!*s || busy)
         return false;
     if (!settings_ready()) {
@@ -133,26 +155,31 @@ static bool submit(const char *s) {
         status("Prompt exceeds input limit");
         return false;
     }
-    Message *u = &history[message_count++];
-    u->assistant = false;
-    u->complete = true;
-    strcpy(u->text, s);
-    Message *a = &history[message_count++];
-    a->assistant = true;
-    a->complete = false;
-    a->text[0] = 0;
+    if (!reuse_turn) {
+        Message *u = &history[message_count++];
+        u->assistant = false;
+        u->complete = false;
+        strcpy(u->text, s);
+        Message *a = &history[message_count++];
+        a->assistant = true;
+        a->complete = false;
+        a->text[0] = 0;
+    }
     busy = true;
     has_prompt = true;
     oversized = false;
-    context_plan(u->text, false);
+    context_plan(s, false);
     scroll_rows = 0;
     if (!model_backend.begin()) {
         context_finish(false);
         busy = has_prompt = false;
-        message_count -= 2;
+        if (!reuse_turn)
+            message_count -= 2;
         return false;
     }
     console_reply = terminal;
+    retry_manual_summary = false;
+    history[message_count - 1].text[0] = 0;
     if (message_count > MAX_MESSAGES) {
         memmove(history, history + 2, MAX_MESSAGES * sizeof(Message));
         message_count -= 2;
@@ -173,7 +200,7 @@ static const Shortcut shortcuts[] = {
     {"compact", "", "请当前模型压缩较早的对话"},
     {"new", "", "开始新对话，清空记录、固定信息和摘要"},
     {"stop", "", "停止正在生成的回答或摘要"},
-    {"retry", "", "重新发送最近一次失败或取消的问题"},
+    {"retry", "", "重试最近一次失败或取消的问题或摘要"},
 };
 #define SHORTCUT_COUNT (sizeof shortcuts / sizeof shortcuts[0])
 bool shortcut_typing(void) {
@@ -220,7 +247,7 @@ static void complete_shortcut(const Shortcut *item) {
 }
 static bool slash(const char *s) {
     if (s[1] == '/') {
-        if (!submit(s + 1))
+        if (!submit(s + 1, false))
             return false;
         view = VIEW_CHAT;
         return true;
@@ -281,17 +308,18 @@ static bool slash(const char *s) {
         context_clear();
         memset(history, 0, sizeof history);
         message_count = scroll_rows = 0;
+        retry_manual_summary = false;
         memset(saved_chat, 0, sizeof saved_chat);
         memset(saved_cli, 0, sizeof saved_cli);
         status("新对话已就绪");
         return true;
     }
-    if (!strcmp(name, "retry")) {
+    if (!strcmp(name, "retry") && !retry_manual_summary) {
         if (message_count < 2 || history[message_count - 1].complete) {
             status("没有需要重试的问题");
             return true;
         }
-        return submit(history[message_count - 2].text);
+        return submit(history[message_count - 2].text, true);
     }
     if (!context_plan("", true)) {
         status("尚无可压缩的完整对话");
@@ -328,7 +356,7 @@ static void cmd_chat(const char *s) {
     } else if (busy)
         status("Generation in progress");
     else
-        submit(s);
+        submit(s, false);
 }
 static void cmd_model(const char *s) {
     if (*s) {
@@ -624,7 +652,7 @@ void app_key(int key) {
             if (!slash(input))
                 return;
             memset(saved_chat, 0, sizeof saved_chat);
-        } else if (!submit(input))
+        } else if (!submit(input, false))
             return;
         shortcut_index = 0;
         selected_by_arrow = false;

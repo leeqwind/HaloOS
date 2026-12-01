@@ -9,6 +9,8 @@ typedef enum { SETUP_AUTO, SETUP_OPEN, SETUP_CLOSED } SetupGuide;
 extern SetupGuide console_setup;
 void console_line(const char *s);
 void console_delta(const char *s);
+void console_finish_reply(void);
+void console_discard_reply(void);
 void console_clear(void);
 
 #include "../sdk/halo.h"

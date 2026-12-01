@@ -49,10 +49,13 @@ bool context_plan(const char *prompt, bool manual) {
         source += n;
         batch++;
     }
-    draft[0] = 0;
+    context_reset_draft();
+    return true;
+}
+void context_reset_draft(void) {
+    memset(draft, 0, draft_len + 1);
     draft_len = 0;
     overflow = false;
-    return true;
 }
 bool context_is_compacting(void) {
     return batch != 0;
@@ -85,8 +88,7 @@ const char *context_finish(bool success) {
         }
     }
     batch = 0;
-    memset(draft, 0, draft_len + 1);
-    draft_len = 0;
+    context_reset_draft();
     return error;
 }
 bool context_remember(const char *text) {

@@ -28,6 +28,7 @@ static u32 pixels[1024 * 768];
 static struct netif network;
 struct netif *netif_default = &network;
 static struct tcp_pcb connection;
+static bool dns_failure;
 static u8 outgoing[131072];
 static size_t count;
 static __declspec(align(16)) u8 heap[16 * 1024 * 1024];
@@ -94,6 +95,8 @@ err_t dns_gethostbyname_addrtype(const char *name, ip_addr_t *ip, dns_found_call
     (void)name;
     (void)cb;
     (void)arg;
+    if (dns_failure)
+        return ERR_RTE;
     ip_addr_set_loopback(type == LWIP_DNS_ADDRTYPE_IPV6, ip);
     return ERR_OK;
 }
@@ -143,6 +146,23 @@ API void host_command(const char *s) {
 API void host_poll(void) {
     ticks++;
     model_backend.poll();
+}
+API void host_advance(unsigned elapsed_ticks) {
+    ticks += elapsed_ticks;
+    model_backend.poll();
+}
+API void host_link(int up) {
+    if (up)
+        network.flags |= NETIF_FLAG_LINK_UP;
+    else
+        network.flags &= ~NETIF_FLAG_LINK_UP;
+}
+API void host_dns_failure(int fail) {
+    dns_failure = fail != 0;
+}
+API void host_reset_connection(void) {
+    if (connection.errf)
+        connection.errf(connection.callback_arg, ERR_RST);
 }
 API void host_input(const u8 *p, unsigned n) {
     struct pbuf b = {0};

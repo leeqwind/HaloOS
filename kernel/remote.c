@@ -14,7 +14,7 @@ static mbedtls_ssl_context ssl;
 static mbedtls_ssl_config conf;
 static mbedtls_ctr_drbg_context drbg;
 static struct tcp_pcb *socket;
-static enum { IDLE, RESOLVE, CONNECT, TLS_START, HANDSHAKE, SENDING, READING } stage;
+static enum { IDLE, RETRY_WAIT, RESOLVE, CONNECT, TLS_START, HANDSHAKE, SENDING, READING } stage;
 static Url url;
 static u8 rx[65536];
 static size_t head, tail, sent, total;
@@ -22,6 +22,9 @@ static char *request;
 static bool eof, net_error;
 static uintptr_t generation;
 static u64 activity;
+enum { MAX_RETRIES = 5, TICKS_PER_SECOND = 100 };
+static unsigned retries;
+static u64 retry_at;
 static int entropy(void *ctx, u8 *out, size_t n) {
     (void)ctx;
     int f[4];
@@ -42,7 +45,7 @@ static int entropy(void *ctx, u8 *out, size_t n) {
     }
     return 0;
 }
-static void teardown(void) {
+static void close_attempt(void) {
     ++generation;
     if (socket) {
         tcp_arg(socket, NULL);
@@ -54,6 +57,12 @@ static void teardown(void) {
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&conf);
     mbedtls_ctr_drbg_free(&drbg);
+    head = tail = sent = 0;
+    eof = net_error = false;
+    stage = IDLE;
+}
+static void finish(ReplyResult result, const char *why) {
+    close_attempt();
     if (request) {
         volatile char *p = request;
         for (size_t i = 0; i < total; i++)
@@ -61,17 +70,38 @@ static void teardown(void) {
         heap_free(request);
         request = NULL;
     }
-    head = tail = sent = total = 0;
-    eof = net_error = false;
-    stage = IDLE;
+    total = 0;
+    reply_end(result, why);
 }
-static void finish(bool ok, const char *why) {
-    teardown();
-    reply_end(ok, why);
+static void connection_failed(const char *why) {
+    char message[320] = "";
+    reply_restart();
+    if (retries == MAX_RETRIES) {
+        strcpy(message, "连接失败，已自动重试 ");
+        format_uint(message, sizeof message, retries);
+        append(message, sizeof message, " 次 · ");
+        append(message, sizeof message, why);
+        finish(REPLY_RETRIES_EXHAUSTED, message);
+        return;
+    }
+    close_attempt();
+    unsigned seconds = 1u << retries;
+    retries++;
+    retry_at = ticks + seconds * TICKS_PER_SECOND;
+    stage = RETRY_WAIT;
+    strcpy(message, "自动重试 ");
+    format_uint(message, sizeof message, retries);
+    append(message, sizeof message, "/");
+    format_uint(message, sizeof message, MAX_RETRIES);
+    append(message, sizeof message, " · ");
+    format_uint(message, sizeof message, seconds);
+    append(message, sizeof message, " 秒后重连 · ");
+    append(message, sizeof message, why);
+    status(message);
 }
 static void remote_cancel(void) {
     if (stage != IDLE)
-        finish(false, "Cancelled");
+        finish(REPLY_FAILED, "Cancelled");
 }
 static int send_bytes(void *ctx, const u8 *buf, size_t n) {
     (void)ctx;
@@ -87,16 +117,21 @@ static int send_bytes(void *ctx, const u8 *buf, size_t n) {
     err_t e = tcp_write(socket, buf, (u16)size, TCP_WRITE_FLAG_COPY);
     if (e == ERR_MEM)
         return MBEDTLS_ERR_SSL_WANT_WRITE;
-    if (e != ERR_OK)
+    if (e != ERR_OK) {
+        net_error = true;
         return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    }
     tcp_output(socket);
     activity = ticks;
     return (int)size;
 }
 static int receive_bytes(void *ctx, u8 *buf, size_t n) {
     (void)ctx;
-    if (tail == head)
+    if (tail == head) {
+        if (net_error)
+            return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
         return eof ? 0 : MBEDTLS_ERR_SSL_WANT_READ;
+    }
     if (n > tail - head)
         n = tail - head;
     memcpy(buf, rx + head, n);
@@ -203,6 +238,22 @@ static int tls_setup(void) {
     mbedtls_ssl_set_bio(&ssl, NULL, send_bytes, receive_bytes, NULL);
     return 0;
 }
+static void start_attempt(void) {
+    wire_reset();
+    stage = RESOLVE;
+    activity = ticks;
+    status("Connecting...");
+    if (!network_ready(netif_default)) {
+        net_error = true;
+        return;
+    }
+    ip_addr_t ip;
+    err_t e = network_lookup(url.host, false, &ip, resolved, (void *)++generation);
+    if (e == ERR_OK)
+        resolved(url.host, &ip, (void *)generation);
+    else if (e != ERR_INPROGRESS)
+        net_error = true;
+}
 static bool remote_begin(void) {
     if (stage != IDLE)
         return false;
@@ -212,10 +263,6 @@ static bool remote_begin(void) {
     }
     if (!model_name[0]) {
         status("Set model <name> in the command line");
-        return false;
-    }
-    if (!network_ready(netif_default)) {
-        status(network_info());
         return false;
     }
     char *body = make_request();
@@ -248,36 +295,40 @@ static bool remote_begin(void) {
     append(request, cap, body);
     heap_free(body);
     total = strlen(request);
-    wire_reset();
-    stage = RESOLVE;
-    activity = ticks;
-    ++generation;
-    ip_addr_t ip;
-    err_t e = network_lookup(url.host, false, &ip, resolved, (void *)generation);
-    if (e == ERR_OK)
-        resolved(url.host, &ip, (void *)generation);
-    else if (e != ERR_INPROGRESS)
-        net_error = true;
-    status("Connecting...");
+    retries = 0;
+    start_attempt();
     return true;
 }
-static bool retry(int r) {
+static bool would_block(int r) {
     return r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE;
+}
+static bool transport_closed(int r) {
+    return net_error || r == 0 || r == MBEDTLS_ERR_SSL_CONN_EOF ||
+           r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
 }
 static void remote_poll(void) {
     if (stage == IDLE)
         return;
-    if (net_error || !netif_is_link_up(netif_default)) {
-        finish(false, "Network unavailable or connection reset");
+    if (stage == RETRY_WAIT) {
+        if (ticks < retry_at)
+            return;
+        start_attempt();
+    }
+    if (!network_ready(netif_default))
+        net_error = true;
+    // A reset can arrive after a complete SSE event, before the next application poll.
+    // Let the reader consume queued bytes before deciding whether a replay is needed.
+    if (net_error && stage != READING) {
+        connection_failed("Network unavailable or connection failed");
         return;
     }
     if (ticks - activity > 12000) {
-        finish(false, "Request timed out");
+        connection_failed("Request timed out");
         return;
     }
     if (stage == TLS_START) {
         if (tls_setup()) {
-            finish(false, "TLS setup failed: check CPU entropy and trust roots");
+            finish(REPLY_FAILED, "TLS setup failed: check CPU entropy and trust roots");
             return;
         }
         stage = HANDSHAKE;
@@ -285,10 +336,14 @@ static void remote_poll(void) {
     }
     if (stage == HANDSHAKE) {
         int r = mbedtls_ssl_handshake(&ssl);
-        if (retry(r))
+        if (would_block(r))
             return;
+        if (r && transport_closed(r)) {
+            connection_failed("Connection closed during TLS handshake");
+            return;
+        }
         if (r || mbedtls_ssl_get_verify_result(&ssl)) {
-            finish(false, "TLS handshake or certificate validation failed");
+            finish(REPLY_FAILED, "TLS handshake or certificate validation failed");
             return;
         }
         stage = SENDING;
@@ -299,10 +354,13 @@ static void remote_poll(void) {
             n = 4096;
         int r = url.tls ? mbedtls_ssl_write(&ssl, (u8 *)request + sent, n)
                         : send_bytes(NULL, (u8 *)request + sent, n);
-        if (retry(r))
+        if (would_block(r))
             return;
         if (r <= 0) {
-            finish(false, "Request write failed");
+            if (transport_closed(r))
+                connection_failed("Request write interrupted");
+            else
+                finish(REPLY_FAILED, "TLS write failed");
             return;
         }
         sent += r;
@@ -316,15 +374,22 @@ static void remote_poll(void) {
         for (int i = 0; i < 16; i++) {
             int r = url.tls ? mbedtls_ssl_read(&ssl, buf, sizeof buf)
                             : receive_bytes(NULL, buf, sizeof buf);
-            if (retry(r))
+            if (would_block(r))
                 return;
             if (r <= 0) {
-                finish(false, "Stream interrupted before completion");
+                if (transport_closed(r))
+                    connection_failed("Stream interrupted before completion");
+                else
+                    finish(REPLY_FAILED, "TLS read failed");
                 return;
             }
             int result = wire_feed(buf, r);
             if (result) {
-                finish(result > 0, result > 0 ? "Ready" : wire_detail());
+                if (result == WIRE_INTERRUPTED)
+                    connection_failed(wire_detail());
+                else
+                    finish(result > 0 ? REPLY_COMPLETE : REPLY_FAILED,
+                           result > 0 ? "Ready" : wire_detail());
                 return;
             }
         }

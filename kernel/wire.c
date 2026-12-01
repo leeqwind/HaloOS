@@ -191,7 +191,8 @@ static int body_byte(u8 ch) {
         chunk_state = CHUNK_SIZE;
         return 0;
     default:
-        return fail("Stream ended before model completed");
+        strcpy(detail, "Stream ended before model completed");
+        return WIRE_INTERRUPTED;
     }
 }
 int wire_feed(const u8 *buf, size_t len) {
@@ -213,13 +214,18 @@ int wire_feed(const u8 *buf, size_t len) {
             line_len--;
         line[line_len] = 0;
         if (!have_status) {
-            if (strncmp(line, "HTTP/1.", 7) || line_len < 12 || line[8] != ' ')
+            if (line_len < 12 || strncmp(line, "HTTP/1.", 7) || line[8] != ' ' ||
+                line[9] < '0' || line[9] > '9' || line[10] < '0' || line[10] > '9' ||
+                line[11] < '0' || line[11] > '9')
                 return fail("Invalid HTTP status");
             http_status = (line[9] - '0') * 100 + (line[10] - '0') * 10 + line[11] - '0';
             have_status = true;
             if (http_status != 200) {
                 strcpy(detail, "HTTP ");
                 format_uint(detail, sizeof detail, http_status);
+                if (http_status == 408 || http_status == 502 || http_status == 503 ||
+                    http_status == 504)
+                    return WIRE_INTERRUPTED;
                 return -1;
             }
         } else if (!line_len) {

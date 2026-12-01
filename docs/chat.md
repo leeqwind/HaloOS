@@ -51,8 +51,11 @@ Type `/` to open the chat command list. Type to filter it, use the up and down a
 | `/help`, `/context` | Show chat commands or inspect pinned information, the summary, retained turns, and UTF-8 byte use. PgUp/PgDn scroll the panel and Esc closes it. |
 | `/remember TEXT`, `/forget` | Append verbatim background or clear the pinned information. Text already present in conversation turns or the summary stays there. |
 | `/compact` | Ask the active model to summarize older complete turns and merge the previous summary. |
-| `/stop`, `/retry` | Cancel a reply or summary, or retry the most recent failed or cancelled question. Repeat `/compact` to retry a failed manual summary. |
+| `/stop` | Cancel the active reply or summary, including a scheduled retry. |
+| `/retry` | Retry the most recent failed or cancelled question or manual summary. A question keeps its place in the conversation. |
 | `/new` | Clear turns, pins, and summary and start a new conversation with the active model settings. |
+
+If a connection drops during a reply or summary, HaloOS discards the incomplete text and resends the same request after a delay. The status line shows the retry number and wait time. After five unsuccessful retries, enter `/retry` in chat or the shell to try again. [Network retry conditions](networking.md)
 
 ## How context compression works
 
