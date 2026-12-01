@@ -759,8 +759,7 @@ int main(int argc, char **argv) {
         CHECK(!strcmp(info, "Ready"));
         CHECK(send_command("model diskless") && strstr(info, "memory only"));
         CHECK(send_command("config key diskless-test-token"));
-        CHECK(send_command("config key-save") && !remember_model_key &&
-              strstr(info, "mounted /data"));
+        CHECK(strstr(info, "memory only") && !strcmp(api_key, "diskless-test-token"));
         poll();
         CHECK(!writes && !strcmp(model_name, "diskless"));
         cmd("power");
@@ -804,14 +803,13 @@ int main(int argc, char **argv) {
              "left a resumable format marker.");
     } else if (!strcmp(argv[1], "format")) {
         CHECK(fs_mounted() < 0 && !strcmp(fs_disk_state(0), "interrupted init"));
-        CHECK(send_command("config endpoint https://first.test/v1"));
         CHECK(send_command("config protocol chat"));
         CHECK(send_command("model 初始模型"));
-        CHECK(send_command("config key memory-only-fixture-value"));
+        CHECK(send_command("config key initial-test-value"));
         cmd("disk init 0");
         cmd("disk init 0 CONFIRM");
         CHECK(fs_mounted() == 0 && writes && flushes);
-        expect_settings("https://first.test/v1", "初始模型", "");
+        expect_settings("", "初始模型", "initial-test-value");
         for (unsigned i = 0; i < seed_count; i++) {
             char path[HALO_PATH] = "/sys/bin/";
             strcat(path, seeds[i].name);
@@ -855,6 +853,9 @@ int main(int argc, char **argv) {
         printf("PASS: AHCI ATA/DMA/flush, blank-disk refusal, FAT32 format, Chinese names, "
                "binary/recursive copy, move/delete, cancellation and HPX lifecycle.\n");
     } else if (!strcmp(argv[1], "autosync")) {
+        CHECK(!*endpoint && !strcmp(api_key, "initial-test-value"));
+        cmd("config endpoint https://first.test/v1");
+        expect_settings(endpoint, model_name, "initial-test-value");
         autosync_checks();
     } else if (!strcmp(argv[1], "settings-save")) {
         expect_contents("auto-app.txt", "one-two", 7);
@@ -864,7 +865,7 @@ int main(int argc, char **argv) {
                               "你好\r\n二\r\nabc";
         expect_contents("/data/项目/dos.txt", edited, sizeof edited - 1);
         CHECK(!writes && !strcmp(endpoint, "https://first.test/v1") && !responses);
-        CHECK(!strcmp(model_name, "初始模型") && !*api_key && !remember_model_key);
+        CHECK(!strcmp(model_name, "初始模型") && !strcmp(api_key, "initial-test-value"));
         cmd("config");
         CHECK(!strcmp(info, "Model settings saved to /data/HaloOS/model.cfg"));
         filecmd("ls /data/HaloOS", 0);
@@ -872,11 +873,11 @@ int main(int argc, char **argv) {
         // A reader holds the committed file open. A failed replace must preserve its contents.
         FIL reader;
         CHECK(f_open(&reader, "/HaloOS/model.cfg", FA_READ) == FR_OK);
-        CHECK(send_command("config key persisted-test-value") && send_command("config key-save"));
+        CHECK(send_command("config key persisted-test-value"));
         poll();
         CHECK(strstr(settings_status(), "not saved"));
         CHECK(f_close(&reader) == FR_OK);
-        expect_settings(endpoint, model_name, "");
+        expect_settings(endpoint, model_name, "initial-test-value");
         pause_next_write = true;
         CHECK(command("config save"));
         for (unsigned i = 0; i < 100 && pause_next_write; i++)
@@ -889,25 +890,27 @@ int main(int argc, char **argv) {
         expect_settings(endpoint, "新模型", "persisted-test-value");
         // Stop between the two renames. A new boot must recover the last committed backup.
         CHECK(f_rename("/HaloOS/model.cfg", "/HaloOS/model.bak") == FR_OK);
-        puts("PASS: settings restored, memory-only key omitted, save failure and retry, concurrent "
-             "edit.");
+        puts("PASS: automatic key persistence and restore, failed rotation preserved the previous "
+             "profile, retry and concurrent edit.");
     } else if (!strcmp(argv[1], "settings-restore-key")) {
         CHECK(!strcmp(endpoint, "https://first.test/v1") && !strcmp(model_name, "新模型"));
-        CHECK(!responses && remember_model_key && !strcmp(api_key, "persisted-test-value"));
-        CHECK(send_command("config endpoint https://first.test/alternate") && remember_model_key);
+        CHECK(!responses && !strcmp(api_key, "persisted-test-value"));
+        CHECK(send_command("config endpoint https://first.test/alternate"));
         poll();
         expect_settings(endpoint, model_name, "persisted-test-value");
-        CHECK(send_command("config endpoint https://second.test/v1") && !*api_key &&
-              !remember_model_key);
+        CHECK(send_command("config endpoint https://second.test/v1") && !*api_key);
         cmd("reboot");
         CHECK(resets == 1 && last_action == POWER_REBOOT);
         expect_settings(endpoint, model_name, "");
-        puts("PASS: opted-in key restored from backup, origin change revoked key before reboot.");
+        puts("PASS: saved key restored from backup, origin change revoked key before reboot.");
     } else if (!strcmp(argv[1], "settings-clear-key")) {
-        CHECK(!*api_key && !remember_model_key && !strcmp(endpoint, "https://second.test/v1"));
-        CHECK(send_command("config key temporary-opt-in") && send_command("config key-save"));
-        poll();
-        expect_settings(endpoint, model_name, "temporary-opt-in");
+        CHECK(!*api_key && !strcmp(endpoint, "https://second.test/v1"));
+        cmd("config key first-test-key");
+        expect_settings(endpoint, model_name, "first-test-key");
+        cmd("config key replacement-test-key");
+        expect_settings(endpoint, model_name, "replacement-test-key");
+        cmd("config key-save");
+        expect_settings(endpoint, model_name, "replacement-test-key");
         CHECK(send_command("config key-clear"));
         poll();
         expect_settings(endpoint, model_name, "");
@@ -916,7 +919,7 @@ int main(int argc, char **argv) {
         poll();
     } else if (!strcmp(argv[1], "settings-corrupt")) {
         CHECK(!strcmp(endpoint, "https://[fd00::17]:9443/v1"));
-        CHECK(!*api_key && !remember_model_key && responses && !strcmp(model_name, "新模型"));
+        CHECK(!*api_key && responses && !strcmp(model_name, "新模型"));
         // A truncated credential must not cause even the earlier fields to be applied at boot.
         FIL file;
         CHECK(f_open(&file, "/HaloOS/model.cfg", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
@@ -928,7 +931,7 @@ int main(int argc, char **argv) {
         CHECK(f_close(&file) == FR_OK);
     } else {
         CHECK(fs_mounted() == 0 && !writes);
-        CHECK(!*endpoint && !*model_name && !*api_key && responses && !remember_model_key);
+        CHECK(!*endpoint && !*model_name && !*api_key && responses);
         CHECK(strstr(info, "configuration skipped"));
         const char text[] = "Halo 你好 世界";
         expect_contents("power-save.txt", "pending", 7);

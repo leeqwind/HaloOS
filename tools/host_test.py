@@ -227,7 +227,7 @@ def check_model_setup(h):
     assert guide() == initial
     assert [h.host_console(i) for i in range(6)] == [
         b"Settings in memory only: no mounted /data",
-        b"API key: in memory",
+        b"API key: set",
         b"Model: test-model",
         b"Protocol: responses",
         b"Endpoint: http://fixture.local/v1/responses",
@@ -332,7 +332,7 @@ def run():
     snapshot(h)
     send(h, "  config   key fixture-console-secret")
     assert h.host_console(1) == b"> config key ********"
-    assert h.host_console(0) == b"API key set in memory"
+    assert h.host_console(0) == b"Settings in memory only: no mounted /data"
     send(h, "config key-save accidental-test-value")
     assert h.host_console(1) == b"> config key-save ********"
     send(h, "config key-clear")

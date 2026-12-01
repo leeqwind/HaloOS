@@ -7,7 +7,7 @@ HaloOS is an x86_64 operating system built for conversations with large language
 | Component | Current implementation |
 | --- | --- |
 | Boot environment | VMware Workstation 17, with UEFI and legacy BIOS on the same ISO |
-| Image size | The complete 1.3.1 ISO is 7,325,696 bytes (about 6.99 MiB). Image verification enforces a 32 MiB limit. |
+| Image size | The complete 1.4.0 ISO is 7,325,696 bytes (about 6.99 MiB). Image verification enforces a 32 MiB limit. |
 | Model protocols | Responses and Chat Completions, both with streaming text, cancellation, and shared conversation context |
 | Storage and extensions | Optional IDE or SATA data disks, FAT32 persistence, and independently executable HPX command-line programs |
 
@@ -34,7 +34,7 @@ HaloOS is an x86_64 operating system built for conversations with large language
 
 4. **Send a message.** Press **F1** to return to chat, type a question, and press Enter. You can also stay in the shell and type `chat Hello`. Press **F2** to switch between English and Pinyin input.
 
-To keep settings across reboots, attach a writable FAT32 primary data volume. The profile is stored at `/data/HaloOS/model.cfg`. Use `ls /data/HaloOS` to locate it. The API key stays in memory by default. Running `config key-save` explicitly writes it to the data disk in plaintext. Conversation history and summaries last for the current boot. [Configuration and conversations](docs/chat.md)
+With a writable FAT32 primary data volume, HaloOS automatically saves model settings, including the API key, to `/data/HaloOS/model.cfg` and restores them on the next boot. The key is stored in plaintext. Use `config` to inspect its status or `config key-clear` to remove it. With only the ISO attached, settings last for the current boot. Conversation history and summaries stay in memory. [Configuration and conversations](docs/chat.md)
 
 ## [Documentation](docs/README.md)
 

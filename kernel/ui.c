@@ -158,7 +158,7 @@ static int draw_setup_guide(int left, int top, int right) {
         "config endpoint https://your-server/v1",
         "config protocol responses    或 config protocol chat",
         "model <model-name>",
-        "config key <key>             服务需要密钥时填写",
+        "config key <key>             按需填写，有数据盘时明文保存",
     };
     label(left, top, "配置模型服务", 0x91cbb4, right);
     int row = 1;

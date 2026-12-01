@@ -13,7 +13,7 @@ int program(unsigned n, const char **v) {
             return (int)call2(H_SESSION, SESSION_PROTOCOL, v[2]);
     }
     if (!strcmp(v[1], "key-save") && n != 2) {
-        print("Use config key <key> first, then config key-save without arguments");
+        print("Use config key <key>. The profile saves automatically on a mounted /data disk.");
         return 0;
     }
     if (n != 2)

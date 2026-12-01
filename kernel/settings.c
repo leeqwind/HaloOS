@@ -14,7 +14,6 @@ static enum { PROBING, NO_DATA_DISK, DATA_MOUNTED } storage_state;
 static enum { IDLE, QUEUED, WRITING, FAILED } write_state;
 static bool saved;
 static const char queued_notice[] = "Model settings queued for saving to " MODEL_PROFILE_PATH;
-bool remember_model_key;
 
 bool settings_ready(void) {
     return storage_state != PROBING;
@@ -78,13 +77,12 @@ static bool restore(char *text) {
     bool use_responses = !strcmp(protocol, "responses");
     Url parsed;
     if ((!use_responses && strcmp(protocol, "chat")) ||
-        (*url && !parse_endpoint(url, use_responses, &parsed)) || (*key && !*url))
+        (*url && !parse_endpoint(url, use_responses, &parsed)))
         return false;
     responses = use_responses;
     strcpy(endpoint, url);
     strcpy(model_name, model);
     strcpy(api_key, key);
-    remember_model_key = *key != 0;
     return true;
 }
 
@@ -186,8 +184,7 @@ bool settings_writeback(void) {
     strcat(text, "\nmodel=");
     strcat(text, model_name);
     strcat(text, "\nkey=");
-    if (remember_model_key)
-        strcat(text, api_key);
+    strcat(text, api_key);
     strcat(text, "\n");
     write_state = WRITING;
     bool ok = save_snapshot(text);

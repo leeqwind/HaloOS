@@ -7,7 +7,7 @@ HaloOS 是专为大语言模型对话设计的 x86_64 操作系统。它从一�
 | 项目 | 当前实现 |
 | --- | --- |
 | 启动环境 | VMware Workstation 17，同一张 ISO 支持 UEFI 和传统 BIOS |
-| 镜像体积 | 1.3.1 的完整 ISO 为 7,325,696 字节（约 6.99 MiB），构建校验上限为 32 MiB |
+| 镜像体积 | 1.4.0 的完整 ISO 为 7,325,696 字节（约 6.99 MiB），构建校验上限为 32 MiB |
 | 模型协议 | Responses 和 Chat Completions，均支持流式文本、取消和共享会话上下文 |
 | 数据与扩展 | 可选 IDE 或 SATA 数据盘，FAT32 持久化，独立运行的 HPX 命令行程序 |
 
@@ -34,7 +34,7 @@ HaloOS 是专为大语言模型对话设计的 x86_64 操作系统。它从一�
 
 4. **开始对话。** 按 **F1** 返回聊天界面，输入问题后按 Enter。也可以留在命令行输入 `chat 你好`。按 **F2** 切换英文和拼音输入。
 
-如果希望重启后沿用配置，请挂载可写的 FAT32 主数据盘。配置文件位于 `/data/HaloOS/model.cfg`，可以用 `ls /data/HaloOS` 找到。密钥默认仅在内存中保存，显式执行 `config key-save` 才会将其明文写入数据盘。重启会清空聊天记录和摘要。[配置与会话](docs/zh-CN/chat.md)
+挂载可写的 FAT32 主数据盘后，HaloOS 会将模型设置和 API Key 自动保存到 `/data/HaloOS/model.cfg`，下次启动时恢复。密钥以明文存储。输入 `config` 可查看设置状态，输入 `config key-clear` 可清除密钥。仅挂载 ISO 时，配置只在本次开机有效。聊天记录和摘要保存在内存中。[配置与会话](docs/zh-CN/chat.md)
 
 ## [文档](docs/zh-CN/README.md)
 

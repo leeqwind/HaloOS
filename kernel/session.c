@@ -353,32 +353,20 @@ static void cmd_config(unsigned action, const char *s) {
         settings_changed();
         if (changed && *api_key) {
             memset(api_key, 0, sizeof api_key);
-            remember_model_key = false;
             status("Endpoint changed; set its API key");
         } else
             status(settings_status());
-    } else if (action == SESSION_KEY) {
-        if (setting(api_key, sizeof api_key, s)) {
-            if (remember_model_key)
-                settings_changed();
-            remember_model_key = false;
-            status("API key set in memory");
-        }
-    } else if (action == SESSION_KEY_SAVE) {
-        if (!settings_has_disk()) {
-            status("Saving a key requires a mounted /data disk");
+    } else if (action == SESSION_KEY || action == SESSION_KEY_SAVE) {
+        if (action == SESSION_KEY && !setting(api_key, sizeof api_key, s))
+            return;
+        if (action == SESSION_KEY_SAVE && !*api_key) {
+            status("Set an API key with config key <key> first");
             return;
         }
-        if (!*endpoint || !*api_key) {
-            status("Set an endpoint and its API key first");
-            return;
-        }
-        remember_model_key = true;
         settings_changed();
-        status(MODEL_KEY_SAVE_NOTICE);
+        status(*api_key && settings_has_disk() ? MODEL_KEY_SAVE_NOTICE : settings_status());
     } else if (action == SESSION_KEY_CLEAR) {
         memset(api_key, 0, sizeof api_key);
-        remember_model_key = false;
         settings_changed();
         status("API key cleared");
     } else if (action == SESSION_SAVE) {
@@ -398,8 +386,7 @@ static void cmd_config(unsigned action, const char *s) {
         console_line(url);
         console_line(responses ? "Protocol: responses" : "Protocol: chat");
         console_line(model);
-        console_line(remember_model_key ? "API key: disk persistence enabled"
-                                      : *api_key ? "API key: in memory" : "API key: unset");
+        console_line(*api_key ? "API key: set" : "API key: unset");
         status(settings_status());
     }
 }

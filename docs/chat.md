@@ -34,11 +34,11 @@ Changes to the endpoint, protocol, and model ID are saved automatically to `/dat
 
 | Key operation | Result |
 | --- | --- |
-| `config key YOUR_API_KEY` | Keeps the current key in memory. Input and command echo mask its value. Replacing a key requires a new decision about persistence. |
-| `config key-save` | With an endpoint, a key, and a writable primary volume, saves the key to the profile in plaintext. Anyone who can read the VMDK can read the key. |
+| `config key YOUR_API_KEY` | Sets or replaces the key and automatically saves it with the profile on a writable primary volume. The next boot restores it. Input and command echo mask the key. |
+| `config key-save` | Retained for compatibility with older configurations. It requests another write of the current key. |
 | `config key-clear` | Clears the active key and updates the saved profile. |
 
-Changing the endpoint host, port, or HTTP/HTTPS scheme clears the previous key. Use `config` to inspect settings while displaying only the key's status.
+The profile stores the key in plaintext. Anyone who can read the VMDK can read it. Changing an existing endpoint's host, port, or HTTP/HTTPS scheme clears the previous key and updates the profile. Use `config` to inspect the key status and save result. If an older profile has an empty key, enter it once in this version to save it automatically.
 
 ## Use chat and the shell
 

@@ -10,7 +10,6 @@
 #include "mbedtls/platform_time.h"
 #define API __declspec(dllexport)
 // The separate OS fixture exercises the storage worker and its commands.
-bool remember_model_key;
 bool settings_ready(void) {
     return true;
 }
