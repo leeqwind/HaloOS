@@ -705,8 +705,10 @@ int main(int argc, char **argv) {
         poll();
         expect_settings(endpoint, model_name, "");
         CHECK(command("config protocol responses"));
+        CHECK(command("config endpoint https://[fd00::17]:9443/v1"));
         poll();
     } else if (!strcmp(argv[1], "settings-corrupt")) {
+        CHECK(!strcmp(endpoint, "https://[fd00::17]:9443/v1"));
         CHECK(!*api_key && !remember_model_key && responses && !strcmp(model_name, "新模型"));
         // A truncated credential must not cause even the earlier fields to be applied at boot.
         FIL file;

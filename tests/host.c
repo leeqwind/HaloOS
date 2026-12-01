@@ -3,6 +3,7 @@
 #include "session.h"
 #include "settings.h"
 #include "console.h"
+#include "wire.h"
 #include <time.h>
 #include "lwip/tcp.h"
 #include "lwip/dns.h"
@@ -38,6 +39,9 @@ void ping_command(const char *args) { (void)args; }
 const char *network_info(void) {
     return "test TCP transport";
 }
+void fatal_exception(void) {
+    abort();
+}
 mbedtls_ms_time_t mbedtls_ms_time(void) {
     return ticks * 10;
 }
@@ -49,9 +53,10 @@ void mbedtls_platform_zeroize(void *p, size_t n) {
 struct tm *mbedtls_platform_gmtime_r(const mbedtls_time_t *t, struct tm *out) {
     return gmtime_s(out, t) ? NULL : out;
 }
-struct tcp_pcb *tcp_new(void) {
+struct tcp_pcb *tcp_new_ip_type(u8_t type) {
     memset(&connection, 0, sizeof connection);
     connection.snd_buf = 30000;
+    IP_SET_TYPE_VAL(connection.local_ip, type);
     return &connection;
 }
 void tcp_arg(struct tcp_pcb *p, void *arg) {
@@ -71,7 +76,8 @@ void tcp_recved(struct tcp_pcb *p, u16_t n) {
     (void)n;
 }
 err_t tcp_connect(struct tcp_pcb *p, const ip_addr_t *ip, u16_t port, tcp_connected_fn fn) {
-    (void)ip;
+    if (IP_GET_TYPE(&p->local_ip) != IP_GET_TYPE(ip))
+        return ERR_RTE;
     (void)port;
     return fn(NULL, p, ERR_OK);
 }
@@ -88,11 +94,12 @@ err_t tcp_output(struct tcp_pcb *p) {
     (void)p;
     return ERR_OK;
 }
-err_t dns_gethostbyname(const char *name, ip_addr_t *ip, dns_found_callback cb, void *arg) {
+err_t dns_gethostbyname_addrtype(const char *name, ip_addr_t *ip, dns_found_callback cb, void *arg,
+                                 u8_t type) {
     (void)name;
     (void)cb;
     (void)arg;
-    ip->addr = 0x0100007f;
+    ip_addr_set_loopback(type == LWIP_DNS_ADDRTYPE_IPV6, ip);
     return ERR_OK;
 }
 u16_t pbuf_copy_partial(const struct pbuf *p, void *dst, u16_t n, u16_t off) {
@@ -109,9 +116,20 @@ API size_t host_heap_free(void) {
 API void host_init(void) {
     heap_init(heap, sizeof heap);
     network.flags = NETIF_FLAG_UP | NETIF_FLAG_LINK_UP;
-    network.ip_addr.addr = 0x0100007f;
+    ip_addr_set_loopback(0, &network.ip_addr);
     screen = (Display){pixels, 1024, 768, 1024, 1};
     app_start();
+}
+API void host_ipv6_only(int enabled) {
+    if (enabled)
+        ip_addr_set_zero_ip4(&network.ip_addr);
+    else
+        ip_addr_set_loopback(0, &network.ip_addr);
+    network.ip6_addr_state[0] = enabled ? IP6_ADDR_PREFERRED : IP6_ADDR_INVALID;
+}
+API int host_endpoint_ok(const char *base) {
+    Url parsed;
+    return parse_endpoint(base, true, &parsed);
 }
 API void host_key(int k) {
     app_key(k);

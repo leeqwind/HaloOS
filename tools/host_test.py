@@ -92,10 +92,14 @@ def harness():
                 "json",
                 "wire",
                 "remote",
+                "netaddr",
+                "ip_literal",
                 "format",
             ]
         ],
         *sorted((B / "obj").glob("tls_*.obj")),
+        B / "obj/lwip_ip4_addr.obj",
+        B / "obj/lwip_def.obj",
     ]
     dll = T / "halo_test.dll"
     rsp = T / "host.rsp"
@@ -224,6 +228,21 @@ def run():
     verify(B / f"HaloOS-{build.read_version()}-x86_64.iso", B / "BOOTX64.EFI")
     h, key, cert = harness()
     test_network()
+    for authority in ("[::1]", "[fd00:0:0:1::cafe]:8080", "[1:2:3:4:5:6:7:8]"):
+        assert h.host_endpoint_ok(f"http://{authority}/v1".encode())
+    for authority in (
+        "::1",
+        "[::1",
+        "[]",
+        "[a:b:c]",
+        "[1::2::3]",
+        "[10000::1]",
+        "[1:2:3:4:5:6:7:8::]",
+        "[::1]extra",
+        "[::1]:65536",
+        "[::1%foo]",
+    ):
+        assert not h.host_endpoint_ok(f"http://{authority}/v1".encode()), authority
     # PS/2 set 1 make/break codes: F2, n, i, space, h, a, o, space.
     for sc in [60, 49, 23, 57, 35, 30, 24, 57]:
         h.host_scan(sc)
@@ -357,7 +376,10 @@ def run():
         ("fixture.local", T / "expired.pem", key, False),
         ("fixture.local", T / "foreign.pem", T / "foreign.key", False),
         ("fixture.local", cert, key, True),
+        ("[2001:db8::10]:8443", cert, key, True),
+        ("[2001:db8::11]", cert, key, False),
     ]:
+        h.host_ipv6_only(int(hostname.startswith("[")))
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(certfile, keyfile)
         h.host_command(("config endpoint https://" + hostname + "/v1").encode())
@@ -393,6 +415,7 @@ def run():
                 )
                 if len(body) == length:
                     assert valid and b"Authorization: Bearer fixture-token" in hdr
+                    assert b"Host: " + hostname.encode() + b"\r\n" in hdr
                     assert json.loads(body)["input"][-1]["content"] == "TLS"
                     server.write(response("responses"))
                     request = b""
@@ -411,6 +434,7 @@ def run():
     print(
         "PASS: Pinyin key events, draft switching, ten shared turns, both API paths, chunked SSE, cancellation, disconnect, 401, trusted TLS, wrong hostname, expiry, untrusted issuer, recovery."
     )
+    h.host_ipv6_only(0)
     test_context(h, send, take)
 
 

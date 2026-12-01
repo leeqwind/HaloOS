@@ -6,6 +6,7 @@
 #include "lwip/timeouts.h"
 #include "lwip/dhcp.h"
 #include "lwip/etharp.h"
+#include "lwip/ethip6.h"
 #include "netif/ethernet.h"
 
 enum { RING = 64, FRAME = 2048 };
@@ -75,15 +76,24 @@ static err_t configure(struct netif *n) {
     n->mtu = 1500;
     n->hwaddr_len = 6;
     memcpy(n->hwaddr, mac, 6);
-    n->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+    n->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET | NETIF_FLAG_MLD6;
     n->output = etharp_output;
+    n->output_ip6 = ethip6_output;
     n->linkoutput = output;
     return ERR_OK;
 }
 static void address_changed(struct netif *n) {
-    if (ip4_addr_isany_val(*netif_ip4_addr(n)))
+    if (!netif_is_link_up(n)) {
+        strcpy(netstatus, "Ethernet disconnected");
+    } else if (ip4_addr_isany_val(*netif_ip4_addr(n))) {
         strcpy(netstatus, "DHCP: waiting for address");
-    else {
+        for (int i = LWIP_IPV6_NUM_ADDRESSES - 1; i >= 0; i--)
+            if (ip6_addr_isvalid(netif_ip6_addr_state(n, i))) {
+                strcpy(netstatus, "IPv6 ");
+                ip6addr_ntoa_r(netif_ip6_addr(n, i), netstatus + 5, sizeof netstatus - 5);
+                break;
+            }
+    } else {
         strcpy(netstatus, "IPv4 ");
         ip4addr_ntoa_r(netif_ip4_addr(n), netstatus + 5, 20);
     }
@@ -137,15 +147,19 @@ void network_start(void) {
     setreg(0x3818, 0);
     setreg(0x410, 0x0060200a);
     setreg(0x400, (1 << 1) | (1 << 3) | (15 << 4) | (64 << 12));
-    setreg(0x100, (1 << 1) | (1 << 15) | (1 << 26));
+    // Accept multicast Ethernet frames for IPv6 ND, router advertisements and MLD.
+    setreg(0x100, (1 << 1) | (1 << 4) | (1 << 15) | (1 << 26));
     if (!netif_add(&iface, NULL, NULL, NULL, NULL, configure, ethernet_input)) {
         regs = NULL;
         return;
     }
     netif_set_default(&iface);
     netif_set_status_callback(&iface, address_changed);
+    netif_set_ip6_autoconfig_enabled(&iface, 1);
+    netif_create_ip6_linklocal_address(&iface, 1);
     netif_set_up(&iface);
-    netif_set_link_up(&iface);
+    if (reg(8) & 2)
+        netif_set_link_up(&iface);
     address_changed(&iface);
     dhcp_start(&iface);
 }
@@ -158,8 +172,7 @@ void network_poll(void) {
         }
         if (!link && netif_is_link_up(&iface)) {
             netif_set_link_down(&iface);
-            strcpy(netstatus, "Ethernet disconnected");
-            revision++;
+            address_changed(&iface);
         }
         for (unsigned work = 0; work < RING && (rx[rxhead].status & 1); work++) {
             Rx *d = &rx[rxhead];

@@ -424,7 +424,8 @@ static void cmd_version(const char *args) {
 }
 static void cmd_help(const char *s) {
     (void)s;
-    console_line("edit PATH | ping [-c COUNT] HOST | ping stop");
+    console_line("edit PATH | ping [-6] [-c COUNT] HOST | ping stop");
+    console_line("ifconfig eth0 inet6 add|del ADDRESS/64");
     console_line("ifconfig [eth0] | ifconfig eth0 static IP MASK [GW [DNS]] | ifconfig eth0 dhcp");
     console_line("clear (clear console) | shutdown | reboot | power (firmware and button status)");
     console_line("Model settings autosave to /data. config save | config key-save (plaintext) | "

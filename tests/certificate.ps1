@@ -7,6 +7,7 @@ try {
         [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
     $names = [System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
     $names.AddDnsName('fixture.local')
+    $names.AddIpAddress([Net.IPAddress]::Parse('2001:db8::10'))
     $request.CertificateExtensions.Add($names.Build())
     $start = [DateTimeOffset]::UtcNow.AddHours(-1)
     $cert = $request.CreateSelfSigned($start, $start.AddDays(2))

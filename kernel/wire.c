@@ -1,4 +1,5 @@
 #include "wire.h"
+#include "netaddr.h"
 static char line[256 * 1024], event[256 * 1024], delta[32768], detail[256];
 static size_t line_len, event_len, header_bytes;
 static unsigned http_status;
@@ -51,15 +52,27 @@ bool parse_endpoint(const char *base, bool response_mode, Url *u) {
     if (!n || n >= sizeof u->authority)
         return false;
     memcpy(u->authority, base, n);
-    const char *port = strchr(u->authority, ':');
-    size_t hostlen = port ? (size_t)(port - u->authority) : n;
+    bool bracketed = u->authority[0] == '[';
+    const char *host = bracketed ? u->authority + 1 : u->authority;
+    const char *end = strchr(host, bracketed ? ']' : ':');
+    if (bracketed && !end)
+        return false;
+    size_t hostlen = end ? (size_t)(end - host) : n;
     if (!hostlen || hostlen >= sizeof u->host)
         return false;
-    memcpy(u->host, base, hostlen);
-    for (const char *p = u->host; *p; p++)
-        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
-              *p == '.' || *p == '-'))
+    memcpy(u->host, host, hostlen);
+    const char *port = end;
+    if (bracketed) {
+        ip6_addr_t address;
+        if (!ipv6_literal(u->host, &address) || (end[1] && end[1] != ':'))
             return false;
+        port = end[1] ? end + 1 : NULL;
+    } else {
+        for (const char *p = u->host; *p; p++)
+            if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+                  (*p >= '0' && *p <= '9') || *p == '.' || *p == '-'))
+                return false;
+    }
     u->port = u->tls ? 443 : 80;
     if (port) {
         u->port = 0;

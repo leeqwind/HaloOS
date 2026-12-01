@@ -1,4 +1,5 @@
 #include "wire.h"
+#include "netaddr.h"
 #include <intrin.h>
 #include "lwip/dns.h"
 #include "lwip/tcp.h"
@@ -152,7 +153,7 @@ static void resolved(const char *name, const ip_addr_t *ip, void *arg) {
     (void)name;
     if ((uintptr_t)arg != generation || stage != RESOLVE)
         return;
-    if (!ip || !(socket = tcp_new())) {
+    if (!ip || !(socket = tcp_new_ip_type(IP_GET_TYPE(ip)))) {
         net_error = true;
         return;
     }
@@ -213,8 +214,7 @@ static bool remote_begin(void) {
         status("Set model <name> in the command line");
         return false;
     }
-    if (!netif_default || ip4_addr_isany_val(*netif_ip4_addr(netif_default)) ||
-        !netif_is_link_up(netif_default)) {
+    if (!network_ready(netif_default)) {
         status(network_info());
         return false;
     }
@@ -253,7 +253,7 @@ static bool remote_begin(void) {
     activity = ticks;
     ++generation;
     ip_addr_t ip;
-    err_t e = dns_gethostbyname(url.host, &ip, resolved, (void *)generation);
+    err_t e = network_lookup(url.host, false, &ip, resolved, (void *)generation);
     if (e == ERR_OK)
         resolved(url.host, &ip, (void *)generation);
     else if (e != ERR_INPROGRESS)

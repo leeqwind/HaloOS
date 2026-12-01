@@ -1,6 +1,7 @@
 """Feed DHCP and ARP frames to the production driver and lwIP on a native byte buffer."""
 
 import ctypes as C
+from ipaddress import IPv6Address
 import struct
 
 import build
@@ -27,6 +28,8 @@ def test_network():
         t / "network.obj",
         build.BUILD / "obj/halo_nic.obj",
         build.BUILD / "obj/halo_netdiag.obj",
+        build.BUILD / "obj/halo_netaddr.obj",
+        build.BUILD / "obj/halo_ip_literal.obj",
         build.BUILD / "obj/halo_console.obj",
         build.BUILD / "obj/halo_text.obj",
         *sorted((build.BUILD / "obj").glob("lwip_*.obj")),
@@ -244,7 +247,7 @@ def test_network():
     assert b"disconnected" in nic.nic_address()
     nic.nic_config(b"")
     nic.nic_ping(b"192.0.2.1")
-    assert b"link down" in output(mark) and b"no active IPv4" in output(mark)
+    assert b"link down" in output(mark) and b"no active IP" in output(mark)
     nic.nic_link(1)
     mark = nic.nic_lines()
     nic.nic_config(b"eth0 static 192.0.2.20 255.255.255.0 192.0.2.1 192.0.2.53")
@@ -265,6 +268,130 @@ def test_network():
         if nic.nic_address() == b"IPv4 192.0.2.10":
             break
     assert nic.nic_address() == b"IPv4 192.0.2.10"
+    ipv6_checks(nic, frames, output, checksum, mac, peer)
     print(
         "PASS: e1000 DHCP/ARP, static IPv4 and return to DHCP, DNS lookup, ICMP wire checksum, loopback, timeout, loss, RTT and cancellation."
+    )
+
+
+def ipv6_checks(nic, frames, output, checksum, mac, peer):
+    # Leave DHCP waiting without an offer. Every following exchange runs without IPv4.
+    nic.nic_config(b"eth0 static 192.0.2.20 255.255.255.0")
+    nic.nic_config(b"eth0 dhcp")
+    for _ in range(310):
+        nic.nic_step()
+        list(frames())
+    router = IPv6Address("fe80::1").packed
+    all_nodes = IPv6Address("ff02::1").packed
+    prefix = IPv6Address("2001:db8:1::").packed
+    eui = bytes([mac[0] ^ 2]) + mac[1:3] + b"\xff\xfe" + mac[3:]
+    local = prefix[:8] + eui
+    remote = IPv6Address("2001:db8:2::42").packed
+
+    def pseudo(src, dst, protocol, size):
+        return src + dst + struct.pack("!I3xB", size, protocol)
+
+    def incoming(src, dst, protocol, payload, corrupt=False):
+        payload = bytearray(payload)
+        csum = checksum(pseudo(src, dst, protocol, len(payload)) + payload)
+        struct.pack_into("!H", payload, 2 if protocol == 58 else 6, csum or 65535)
+        if corrupt:
+            payload[-1] ^= 1
+        target_mac = b"\x33\x33" + dst[-4:] if dst[0] == 255 else mac
+        header = struct.pack(
+            "!IHBB16s16s", 6 << 28, len(payload), protocol, 255, src, dst
+        )
+        frame = target_mac + peer + b"\x86\xdd" + header + payload
+        nic.nic_give(frame, len(frame))
+
+    def outgoing(protocol, test):
+        for _ in range(150):
+            nic.nic_step()
+            for frame in frames():
+                if frame[12:14] != b"\x86\xdd" or frame[20] != protocol:
+                    continue
+                length = int.from_bytes(frame[18:20], "big")
+                body = frame[54 : 54 + length]
+                if not test(body):
+                    continue
+                src, dst = frame[22:38], frame[38:54]
+                assert checksum(pseudo(src, dst, protocol, length) + body) == 0
+                return src, dst, body
+        raise AssertionError(f"missing IPv6 frame (next header {protocol})")
+
+    # Advertise an on-link /64, a default router and a recursive DNS server.
+    ra = struct.pack("!BBHBBHII", 134, 0, 0, 64, 0, 600, 0, 0)
+    ra += b"\x01\x01" + peer
+    ra += struct.pack("!BBBBIII16s", 3, 4, 64, 0xC0, 3600, 1800, 0, prefix)
+    ra += struct.pack("!BBHI16s", 25, 3, 0, 600, router)
+    incoming(router, all_nodes, 58, ra)
+    _, _, solicitation = outgoing(58, lambda b: b[0] == 135 and b[8:24] == local)
+    assert solicitation[8:24] == local
+    for _ in range(210):
+        nic.nic_step()
+        list(frames())
+    mark = nic.nic_lines()
+    nic.nic_config(b"")
+    config = output(mark).lower()
+    assert b"inet 0.0.0.0" in config and b"dns fe80::1" in config, config
+    assert str(IPv6Address(local)).encode() + b"  slaac\n" in config + b"\n", config
+    assert b"link-local" in config and b"tentative" not in config
+
+    nic.nic_ping(b"-6 -c 1 model.test")
+    src, dst, udp = outgoing(17, lambda b: b[2:4] == b"\0\x35")
+    assert dst == router
+    query = udp[8:]
+    assert b"\x05model\x04test\0" in query.lower() and query[-4:] == b"\0\x1c\0\x01"
+    answer = query[:2] + bytes.fromhex("81800001000100000000") + query[12:]
+    answer += bytes.fromhex("c00c001c00010000003c0010") + remote
+    incoming(
+        router,
+        src,
+        17,
+        struct.pack("!HHHH", 53, int.from_bytes(udp[:2], "big"), 8 + len(answer), 0)
+        + answer,
+    )
+    src, dst, request = outgoing(58, lambda b: b[0] == 128)
+    assert src == local and dst == remote
+    reply = b"\x81\0\0\0" + request[4:]
+    incoming(remote, local, 58, reply, corrupt=True)
+    assert b"Reply from" not in output(mark)
+    incoming(remote, local, 58, reply)
+    assert b"1 sent, 1 received, 0% loss" in output(mark), output(mark)
+
+    # A peer can resolve the guest's MAC and ping it on the advertised subnet.
+    incoming(
+        router,
+        local,
+        58,
+        bytes.fromhex("8700000000000000") + local + b"\x01\x01" + peer,
+    )
+    _, _, na = outgoing(58, lambda b: b[0] == 136)
+    assert na[8:24] == local and mac in na[24:]
+    incoming(remote, local, 58, b"\x80\0\0\0" + request[4:])
+    src, dst, reply = outgoing(58, lambda b: b[0] == 129)
+    assert src == local and dst == remote and reply[4:] == request[4:]
+
+    mark = nic.nic_lines()
+    nic.nic_ping(b"-c 1 fe80::1%eth0")
+    src, dst, request = outgoing(58, lambda b: b[0] == 128)
+    assert src == IPv6Address("fe80::").packed[:8] + eui and dst == router
+    incoming(router, src, 58, b"\x81\0\0\0" + request[4:])
+    assert b"1 sent, 1 received, 0% loss" in output(mark)
+
+    mark = nic.nic_lines()
+    nic.nic_config(b"eth0 inet6 add fd00::77/64")
+    assert b"fd00::77  static (tentative)" in output(mark).lower()
+    nic.nic_config(b"eth0 inet6 del fd00::77/64")
+    mark = nic.nic_lines()
+    nic.nic_config(b"eth0")
+    assert b"fd00::77" not in output(mark).lower()
+    mark = nic.nic_lines()
+    nic.nic_ping(b"-c 1 ::1")
+    for _ in range(102):
+        nic.nic_step()
+        list(frames())
+    assert b"1 sent, 1 received, 0% loss" in output(mark), output(mark)
+    print(
+        "PASS: IPv6-only SLAAC, DAD, default route, RDNSS, AAAA, ND and ICMPv6 in both directions."
     )

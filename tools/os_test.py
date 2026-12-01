@@ -50,6 +50,7 @@ def compile_fixture():
             "settings",
             "context",
             "wire",
+            "ip_literal",
             "json",
             "address",
             "process",

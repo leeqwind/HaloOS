@@ -238,6 +238,7 @@ def main():
     sources += (
         list((LW / "src/core").glob("*.c"))
         + list((LW / "src/core/ipv4").glob("*.c"))
+        + list((LW / "src/core/ipv6").glob("*.c"))
         + [LW / "src/netif/ethernet.c"]
     )
     sources += list((TLS / "library").glob("*.c"))

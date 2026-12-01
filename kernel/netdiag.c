@@ -1,10 +1,12 @@
 #include "netdiag.h"
+#include "netaddr.h"
 #include "console.h"
 #include "lwip/dhcp.h"
 #include "lwip/dns.h"
 #include "lwip/etharp.h"
 #include "lwip/inet_chksum.h"
 #include "lwip/prot/icmp.h"
+#include "lwip/prot/icmp6.h"
 #include "lwip/raw.h"
 
 static bool static_address;
@@ -43,6 +45,24 @@ static void show_config(struct netif *n) {
         }
     }
     console_line(line);
+    for (int i = 0; i < LWIP_IPV6_NUM_ADDRESSES; i++) {
+        u8 state = netif_ip6_addr_state(n, i);
+        if (ip6_addr_isinvalid(state))
+            continue;
+        strcpy(line, "  inet6 ");
+        append(line, sizeof line, ip6addr_ntoa(netif_ip6_addr(n, i)));
+        append(line, sizeof line,
+               i == 0                          ? "  link-local"
+               : netif_ip6_addr_isstatic(n, i) ? "  static"
+                                               : "  SLAAC");
+        if (ip6_addr_istentative(state))
+            append(line, sizeof line, " (tentative)");
+        else if (ip6_addr_isduplicated(state))
+            append(line, sizeof line, " (duplicate)");
+        else if (state == IP6_ADDR_DEPRECATED)
+            append(line, sizeof line, " (deprecated)");
+        console_line(line);
+    }
 }
 
 typedef struct {
@@ -117,6 +137,45 @@ static bool subnet_endpoint(u32 ip, u32 hosts) {
 }
 static void config_usage(void) {
     console_line("ifconfig [eth0] | ifconfig eth0 dhcp | ifconfig eth0 static IP MASK [GW [DNS]]");
+    console_line("ifconfig eth0 inet6 add|del ADDRESS/64");
+}
+static void configure_v6(struct netif *n, const char *args) {
+    bool add = !strncmp(args, "add ", 4);
+    if (!add && strncmp(args, "del ", 4)) {
+        config_usage();
+        return;
+    }
+    args = spaces(args + 4);
+    const char *suffix = strchr(args, '/');
+    char literal[48] = "";
+    if (!suffix || strcmp(suffix, "/64") || (size_t)(suffix - args) >= sizeof literal) {
+        config_usage();
+        return;
+    }
+    memcpy(literal, args, suffix - args);
+    ip6_addr_t addr;
+    if (!ipv6_literal(literal, &addr) || ip6_addr_isany(&addr) || ip6_addr_isloopback(&addr) ||
+        ip6_addr_ismulticast(&addr) || ip6_addr_islinklocal(&addr) ||
+        ip6_addr_isipv4mappedipv6(&addr)) {
+        console_line("ifconfig: expected a unicast IPv6 /64 address");
+        return;
+    }
+    s8_t slot = netif_get_ip6_addr_match(n, &addr);
+    if (add && slot < 0) {
+        if (netif_add_ip6_address(n, &addr, &slot) != ERR_OK) {
+            console_line("ifconfig: no free IPv6 address slot");
+            return;
+        }
+        netif_ip6_addr_set_valid_life(n, slot, IP6_ADDR_LIFE_STATIC);
+        netif_ip6_addr_set_pref_life(n, slot, IP6_ADDR_LIFE_STATIC);
+    } else if (!add) {
+        if (slot <= 0 || !netif_ip6_addr_isstatic(n, slot)) {
+            console_line("ifconfig: static IPv6 address not found");
+            return;
+        }
+        netif_ip6_addr_set_state(n, slot, IP6_ADDR_INVALID);
+    }
+    show_config(n);
 }
 void ifconfig_command(const char *args) {
     struct netif *n = netif_default;
@@ -133,6 +192,10 @@ void ifconfig_command(const char *args) {
         return;
     }
     args = spaces(args + 5);
+    if (!strncmp(args, "inet6 ", 6)) {
+        configure_v6(n, spaces(args + 6));
+        return;
+    }
     bool dhcp = !strcmp(args, "dhcp");
     ip4_addr_t addr = {0}, mask = {0}, gw = {0}, dns = {0};
     if (!dhcp) {
@@ -175,8 +238,17 @@ void ifconfig_command(const char *args) {
         return;
     }
     static_address = !dhcp;
+    ip_addr_t servers[DNS_MAX_SERVERS] = {0};
+    unsigned count = 0;
+    if (dns.addr) {
+        ip_addr_copy_from_ip4(servers[count], dns);
+        count++;
+    }
+    for (unsigned i = 0; i < DNS_MAX_SERVERS && count < DNS_MAX_SERVERS; i++)
+        if (IP_IS_V6(dns_getserver((u8)i)) && !ip_addr_isany(dns_getserver((u8)i)))
+            servers[count++] = *dns_getserver((u8)i);
     for (unsigned i = 0; i < DNS_MAX_SERVERS; i++)
-        dns_setserver((u8)i, i ? NULL : &dns);
+        dns_setserver((u8)i, &servers[i]);
     show_config(n);
 }
 static u8_t receive_echo(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *src) {
@@ -186,12 +258,20 @@ static u8_t receive_echo(void *arg, struct raw_pcb *pcb, struct pbuf *p, const i
         return 0;
     unsigned offset = ip_current_header_tot_len();
     Echo reply;
+    bool v6 = IP_IS_V6(src);
     if (p->tot_len != offset + sizeof reply ||
         pbuf_copy_partial(p, &reply, sizeof reply, (u16)offset) != sizeof reply ||
-        reply.header.type != ICMP_ER || reply.header.code || inet_chksum(&reply, sizeof reply) ||
+        reply.header.type != (v6 ? ICMP6_TYPE_EREP : ICMP_ER) || reply.header.code ||
         reply.header.id != ping.packet.header.id ||
         reply.header.seqno != ping.packet.header.seqno || reply.cookie != ping.packet.cookie ||
         memcmp(reply.data, ping.packet.data, sizeof reply.data))
+        return 0;
+    struct pbuf body = {0};
+    body.payload = &reply;
+    body.len = body.tot_len = sizeof reply;
+    if (v6 ? ip6_chksum_pseudo(&body, IP6_NEXTH_ICMP6, sizeof reply, ip_2_ip6(src),
+                               ip6_current_dest_addr())
+           : inet_chksum(&reply, sizeof reply))
         return 0;
     unsigned ms = (unsigned)(ticks - ping.sent_at) * 10;
     if (!ping.received || ms < ping.min_ms)
@@ -217,19 +297,27 @@ static void resolved(const char *name, const ip_addr_t *addr, void *tag) {
     if ((uintptr_t)tag != generation || ping.phase != RESOLVING)
         return;
     if (!addr || ip_addr_isany(addr) || ip_addr_ismulticast(addr) ||
-        ip_addr_isbroadcast(addr, netif_default)) {
-        finish("ping: expected a unicast IPv4 address or resolvable host");
+        (netif_default && ip_addr_isbroadcast(addr, netif_default))) {
+        finish("ping: expected a unicast IP address or resolvable host");
         return;
     }
     ping.target = *addr;
-    ping.pcb = raw_new(IP_PROTO_ICMP);
+    bool v6 = IP_IS_V6(addr);
+    if (v6 && netif_default)
+        ip6_addr_assign_zone(ip_2_ip6(&ping.target), IP6_UNICAST, netif_default);
+    ping.pcb = raw_new_ip_type(IP_GET_TYPE(addr), v6 ? IP6_NEXTH_ICMP6 : IP_PROTO_ICMP);
     if (!ping.pcb) {
         finish("ping: no ICMP control block available");
         return;
     }
-    raw_bind_netif(ping.pcb, netif_default);
+    if (!ip_addr_isloopback(addr))
+        raw_bind_netif(ping.pcb, netif_default);
     raw_recv(ping.pcb, receive_echo, NULL);
-    ping.packet.header.type = ICMP_ECHO;
+    if (v6) {
+        ping.pcb->chksum_reqd = 1;
+        ping.pcb->chksum_offset = offsetof(struct icmp_echo_hdr, chksum);
+    }
+    ping.packet.header.type = v6 ? ICMP6_TYPE_EREQ : ICMP_ECHO;
     ping.packet.header.id = lwip_htons((u16)generation);
     ping.packet.cookie = LWIP_RAND();
     ping.next_tick = ticks;
@@ -252,7 +340,15 @@ void ping_command(const char *args) {
         return;
     }
     unsigned count = 4;
-    if (!strncmp(args, "-c ", 3)) {
+    bool v6 = false;
+    while (*args == '-') {
+        if (!strncmp(args, "-6 ", 3)) {
+            v6 = true;
+            args = spaces(args + 3);
+            continue;
+        }
+        if (strncmp(args, "-c ", 3))
+            break;
         args += 3;
         while (*args == ' ')
             args++;
@@ -263,23 +359,24 @@ void ping_command(const char *args) {
             count = 0;
         while (*args == ' ')
             args++;
+        if (!count || count > 16)
+            break;
     }
     if (!count || count > 16 || !*args || *args == '-' || strchr(args, ' ') ||
         strlen(args) >= DNS_MAX_NAME_LENGTH) {
-        console_line("Usage: ping [-c 1..16] HOST | ping stop");
+        console_line("Usage: ping [-6] [-c 1..16] HOST | ping stop");
         return;
     }
-    if (!netif_default || !netif_is_link_up(netif_default) ||
-        ip4_addr_isany_val(*netif_ip4_addr(netif_default))) {
-        console_line("ping: no active IPv4 interface. Check ifconfig.");
+    ip_addr_t addr;
+    if (!network_ready(netif_default) && !(ipaddr_aton(args, &addr) && ip_addr_isloopback(&addr))) {
+        console_line("ping: no active IP interface. Check ifconfig.");
         return;
     }
     ping.phase = RESOLVING;
     ping.count = count;
     ping.next_tick = ticks + 1000;
     generation++;
-    ip_addr_t addr;
-    err_t err = dns_gethostbyname(args, &addr, resolved, (void *)generation);
+    err_t err = network_lookup(args, v6, &addr, resolved, (void *)generation);
     if (err == ERR_OK)
         resolved(args, &addr, (void *)generation);
     else if (err != ERR_INPROGRESS)
@@ -290,8 +387,11 @@ void ping_command(const char *args) {
 void ping_poll(void) {
     if (ping.phase == IDLE)
         return;
-    if (!netif_is_link_up(netif_default) || ip4_addr_isany_val(*netif_ip4_addr(netif_default))) {
-        finish("ping: link or IPv4 address lost");
+    bool local = ping.phase == PROBING && ip_addr_isloopback(&ping.target);
+    if (!local &&
+        (!network_ready(netif_default) || (ping.phase == PROBING && IP_IS_V4(&ping.target) &&
+                                           ip4_addr_isany_val(*netif_ip4_addr(netif_default))))) {
+        finish("ping: link or IP address lost");
         return;
     }
     if (ping.phase == PROBING && ping.sent == ping.count && !ping.awaiting) {
@@ -317,7 +417,8 @@ void ping_poll(void) {
     Echo *e = &ping.packet;
     e->header.seqno = lwip_htons((u16)(ping.sent + 1));
     e->header.chksum = 0;
-    e->header.chksum = inet_chksum(e, sizeof *e);
+    if (IP_IS_V4(&ping.target))
+        e->header.chksum = inet_chksum(e, sizeof *e);
     struct pbuf *p = pbuf_alloc(PBUF_IP, sizeof *e, PBUF_RAM);
     err_t err = p ? pbuf_take(p, e, sizeof *e) : ERR_MEM;
     if (err == ERR_OK)
