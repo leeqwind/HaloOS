@@ -108,8 +108,10 @@ void reply_end(bool ok, const char *detail) {
             detail = "模型未返回文本，可用 /retry 重试";
         }
         u[0].complete = u[1].complete = ok && !oversized;
-        if (u->complete)
+        if (u->complete) {
             context_record(u[0].text, u[1].text);
+            console_setup = SETUP_CLOSED;
+        }
     }
     has_prompt = false;
     if (oversized)
@@ -373,7 +375,7 @@ static void cmd_config(unsigned action, const char *s) {
         }
         remember_model_key = true;
         settings_changed();
-        status("API key queued for plaintext storage on /data");
+        status(MODEL_KEY_SAVE_NOTICE);
     } else if (action == SESSION_KEY_CLEAR) {
         memset(api_key, 0, sizeof api_key);
         remember_model_key = false;
@@ -389,22 +391,25 @@ static void cmd_config(unsigned action, const char *s) {
         settings_changed();
         status(settings_status());
     } else {
-        char b[320] = "";
-        console_line(settings_status());
-        append(b, sizeof b, responses ? "Responses  " : "Chat Completions  ");
-        append(b, sizeof b, *endpoint ? endpoint : "endpoint unset");
-        append(b, sizeof b,
-               remember_model_key ? "  [key persistence on]"
-               : *api_key         ? "  [key in memory]"
-                                  : "  [no key]");
-        status(b);
+        char url[sizeof endpoint + 10] = "Endpoint: ";
+        char model[sizeof model_name + 7] = "Model: ";
+        strcat(url, *endpoint ? endpoint : "(unset)");
+        strcat(model, *model_name ? model_name : "(unset)");
+        console_line(url);
+        console_line(responses ? "Protocol: responses" : "Protocol: chat");
+        console_line(model);
+        console_line(remember_model_key ? "API key: disk persistence enabled"
+                                      : *api_key ? "API key: in memory" : "API key: unset");
+        status(settings_status());
     }
 }
 int session_request(unsigned action, const char *s) {
     if (action == SESSION_SLASH && *s != '/')
         return H_INVALID;
     if (action != SESSION_CHAT && action != SESSION_SLASH) {
-        if (!settings_ready() || busy) {
+        console_setup = SETUP_OPEN;
+        revision++;
+        if (action != SESSION_CONFIG && (!settings_ready() || busy)) {
             status(busy ? "Cancel generation before changing settings" : "Loading model settings");
             return H_BUSY;
         }

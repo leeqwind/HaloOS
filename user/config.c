@@ -1,4 +1,4 @@
-// Usage: config [endpoint URL | protocol responses/chat | key VALUE | save | key-save | key-clear]
+// Usage: config [endpoint URL | protocol responses/chat | key VALUE | save | key-save | key-clear] (run config alone for setup steps and current settings)
 // Grant: GRANT_MODEL
 #include "tool.h"
 int program(unsigned n, const char **v) {

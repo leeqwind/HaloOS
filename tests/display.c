@@ -109,12 +109,14 @@ done:
 
 __declspec(dllexport) int host_display_test(void) {
     u32 sample[16 * 8];
+    SetupGuide original_guide = console_setup;
     app_key(KEY_MODE);
     console_line("HaloOS console");
     int error = check_mode(1024, 768, 1024, 1, sample);
     if (!error)
         error = check_mode(1280, 684, 1296, 0, sample);
     console_clear();
+    console_setup = original_guide;
     app_key(KEY_MODE);
     return error;
 }

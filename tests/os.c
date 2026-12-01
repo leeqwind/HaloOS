@@ -865,6 +865,10 @@ int main(int argc, char **argv) {
         expect_contents("/data/项目/dos.txt", edited, sizeof edited - 1);
         CHECK(!writes && !strcmp(endpoint, "https://first.test/v1") && !responses);
         CHECK(!strcmp(model_name, "初始模型") && !*api_key && !remember_model_key);
+        cmd("config");
+        CHECK(!strcmp(info, "Model settings saved to /data/HaloOS/model.cfg"));
+        filecmd("ls /data/HaloOS", 0);
+        CHECK(!strcmp(console_lines[(console_count - 1) % CONSOLE_LINES], "model.cfg"));
         // A reader holds the committed file open. A failed replace must preserve its contents.
         FIL reader;
         CHECK(f_open(&reader, "/HaloOS/model.cfg", FA_READ) == FR_OK);

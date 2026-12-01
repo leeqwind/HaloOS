@@ -104,7 +104,7 @@ static int transcript(bool draw, int skip, int rows, int left, int width) {
     }
     return row;
 }
-static int console_text(bool draw, int skip, int rows, int left, int width) {
+static int console_text(bool draw, int skip, int rows, int left, int width, int top) {
     unsigned kept = console_count < CONSOLE_LINES ? console_count : CONSOLE_LINES;
     int row = 0;
     for (unsigned i = 0; i < kept; i++) {
@@ -118,7 +118,7 @@ static int console_text(bool draw, int skip, int rows, int left, int width) {
                 x = 0;
             }
             if (draw && row >= skip && row < skip + rows)
-                glyph(left + x, 86 + (row - skip) * 20, ch, 0xd9dfea);
+                glyph(left + x, top + (row - skip) * 20, ch, 0xd9dfea);
             x += step;
         }
         row++;
@@ -152,6 +152,20 @@ static void draw_terminal_app(int w, int h, int pad) {
     else
         label(pad, h - 29, tty_frame.hint, 0x9ba9bc, w - pad);
 }
+// Return the number of terminal rows occupied above the independently scrolling output.
+static int draw_setup_guide(int left, int top, int right) {
+    static const char *const steps[] = {
+        "config endpoint https://your-server/v1",
+        "config protocol responses    或 config protocol chat",
+        "model <model-name>",
+        "config key <key>             服务需要密钥时填写",
+    };
+    label(left, top, "配置模型服务", 0x91cbb4, right);
+    int row = 1;
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++, row++)
+        label(left, top + row * 20, steps[i], 0xd9dfea, right);
+    return row + 1;
+}
 static void paint_scene(void) {
     const int w = screen.width, h = screen.height, pad = 28;
     int rows = (h - 224) / 20;
@@ -168,6 +182,8 @@ static void paint_scene(void) {
     const char *panel = session_panel();
     if (busy && context_is_compacting())
         label(mode_end + 24, 21, "正在压缩历史…", 0x91cbb4, w - 248);
+    else if (terminal)
+        label(mode_end + 24, 21, "config 配置指南", 0x9ba9bc, w - 248);
     if (shortcut_typing()) {
         label(pad, 86, "对话指令", 0x91cbb4, w - pad);
         for (unsigned i = 0; i + 1 < (unsigned)rows; i++) {
@@ -191,19 +207,26 @@ static void paint_scene(void) {
         if (panel_scroll > limit)
             panel_scroll = limit;
         text_rows(panel, true, 0, (int)panel_scroll, rows, pad, w - 2 * pad);
-    } else if (terminal && console_started) {
-        int total = console_text(false, 0, rows, pad, w - 2 * pad);
+    } else if (terminal) {
+        int top = 86;
+        if (console_setup == SETUP_OPEN ||
+            (console_setup == SETUP_AUTO && (!*endpoint || !*model_name))) {
+            int used = draw_setup_guide(pad, top, w - pad);
+            rows -= used;
+            top += used * 20;
+        }
+        int total = console_text(false, 0, rows, pad, w - 2 * pad, top);
         int maxskip = total > rows ? total - rows : 0;
         if (scroll_rows > (unsigned)maxskip)
             scroll_rows = maxskip;
-        console_text(true, maxskip - scroll_rows, rows, pad, w - 2 * pad);
+        console_text(true, maxskip - scroll_rows, rows, pad, w - 2 * pad, top);
     } else if (!message_count) {
-        label(pad, 101, terminal ? "配置模型服务" : "开始对话", 0xf0f3f7, w - pad);
-        label(pad, 136, "config endpoint https://your-server/v1", 0xb4c0d1, w - pad);
-        label(pad, 161, "config protocol responses", 0xb4c0d1, w - pad);
-        label(pad, 186, "model <model-name>", 0xb4c0d1, w - pad);
-        label(pad, 211, terminal ? "config key <key>" : "按 F1 配置模型，F2 切换全拼输入。",
-              0x94a6bb, w - pad);
+        label(pad, 101, "开始对话", 0xf0f3f7, w - pad);
+        label(pad, 136, *endpoint && *model_name ? "输入消息，按 Enter 发送。"
+                                                 : "按 F1 打开命令行，查看模型配置步骤。",
+              0xb4c0d1, w - pad);
+        if (!*endpoint || !*model_name)
+            draw_setup_guide(pad, 166, w - pad);
     } else {
         int total = transcript(false, 0, rows, pad, w - 2 * pad);
         int maxskip = total > rows ? total - rows : 0;

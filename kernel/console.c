@@ -2,7 +2,7 @@
 
 char console_lines[CONSOLE_LINES][CONSOLE_LINE_SIZE];
 unsigned console_count;
-bool console_started;
+SetupGuide console_setup = SETUP_AUTO;
 static bool partial;
 
 static void write_text(const char *s, bool stream) {
@@ -28,7 +28,6 @@ static void write_text(const char *s, bool stream) {
         if (*s == '\n')
             s++;
     } while (*s);
-    console_started = true;
     revision++;
 }
 
@@ -45,6 +44,6 @@ void console_clear(void) {
     memset(console_lines, 0, sizeof console_lines);
     console_count = 0;
     partial = false;
-    console_started = true;
+    console_setup = SETUP_CLOSED;
     revision++;
 }

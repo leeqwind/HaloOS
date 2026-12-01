@@ -5,7 +5,7 @@
 #include "wire.h"
 
 static const char folder[] = "/HaloOS";
-static const char current[] = "/HaloOS/model.cfg";
+static const char current[] = MODEL_PROFILE_FAT;
 static const char staging[] = "/HaloOS/model.new";
 static const char backup[] = "/HaloOS/model.bak";
 static const char header[] = "HaloOS model settings 1\n";
@@ -13,6 +13,7 @@ enum { CAPACITY = sizeof endpoint + sizeof model_name + sizeof api_key + 100 };
 static enum { PROBING, NO_DATA_DISK, DATA_MOUNTED } storage_state;
 static enum { IDLE, QUEUED, WRITING, FAILED } write_state;
 static bool saved;
+static const char queued_notice[] = "Model settings queued for saving to " MODEL_PROFILE_PATH;
 bool remember_model_key;
 
 bool settings_ready(void) {
@@ -26,14 +27,15 @@ const char *settings_status(void) {
     if (!settings_ready())
         return "Loading model settings...";
     if (write_state == FAILED)
-        return "Settings not saved; check /data, then use config save";
+        return "Settings not saved to " MODEL_PROFILE_PATH "; check the disk, then use config save";
     if (!settings_has_disk())
         return "Settings in memory only: no mounted /data";
     if (write_state == QUEUED)
-        return "Model settings queued for saving";
+        return queued_notice;
     if (write_state == WRITING)
-        return "Saving model settings to /data";
-    return saved ? "Model settings saved on /data" : "No saved settings on /data";
+        return "Saving model settings to " MODEL_PROFILE_PATH;
+    return saved ? "Model settings saved to " MODEL_PROFILE_PATH
+                 : "No saved settings at " MODEL_PROFILE_PATH;
 }
 
 void settings_changed(void) {
@@ -115,7 +117,8 @@ void settings_load(void) {
             }
             memset(text, 0, sizeof text);
             if (saved) {
-                status("Model settings restored from /data");
+                status(from_backup ? "Model settings restored from /data/HaloOS/model.bak"
+                                   : "Model settings restored from " MODEL_PROFILE_PATH);
                 // A missing primary means the last replacement stopped between renames.
                 // Leave that backup in place until either the rename or the next save succeeds.
                 if (from_backup)
@@ -123,9 +126,9 @@ void settings_load(void) {
                 else
                     remove_if_present(backup);
             } else
-                notice("Invalid or unreadable model settings on /data; configuration skipped");
+                notice("Invalid or unreadable model settings; configuration skipped");
         } else if (!missing(r)) {
-            notice("Could not read model settings on /data");
+            notice("Could not read model settings; check " MODEL_PROFILE_PATH);
         }
         // A staged file was never committed. When a committed profile exists, drop leftovers.
         if (saved)
@@ -196,11 +199,10 @@ bool settings_writeback(void) {
         if (write_state == IDLE) {
             const char *message = settings_status();
             console_line(message);
-            if (!strcmp(info, "Model settings queued for saving") ||
-                !strcmp(info, "API key queued for plaintext storage on /data"))
+            if (!strcmp(info, queued_notice) || !strcmp(info, MODEL_KEY_SAVE_NOTICE))
                 status(message);
         }
     } else
-        notice("Model settings write failed; check /data, then use config save");
+        notice("Model settings write failed at " MODEL_PROFILE_PATH "; use config save to retry");
     return ok;
 }

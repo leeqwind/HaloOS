@@ -4,7 +4,9 @@
 enum { CONSOLE_LINES = 32, CONSOLE_LINE_SIZE = 256 };
 extern char console_lines[CONSOLE_LINES][CONSOLE_LINE_SIZE];
 extern unsigned console_count;
-extern bool console_started;
+// Before the first command, a restored profile can skip the setup guide.
+typedef enum { SETUP_AUTO, SETUP_OPEN, SETUP_CLOSED } SetupGuide;
+extern SetupGuide console_setup;
 void console_line(const char *s);
 void console_delta(const char *s);
 void console_clear(void);

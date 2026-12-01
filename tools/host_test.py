@@ -195,6 +195,51 @@ def send(h, s):
     h.host_key(13)
 
 
+def check_model_setup(h):
+    """Drive the four real CLI commands and check the guide survives their output."""
+
+    def guide():
+        frame = C.addressof(h.host_frame().contents)
+        return tuple(
+            C.string_at(frame + 4096 * (86 + 20 * row), 4096 * 16) for row in range(5)
+        )
+
+    h.host_key(128)  # F1 into the empty console
+    initial = guide()
+    background = struct.pack("<I", 0x101620) * (1024 * 16)
+    assert all(row != background for row in initial)
+    for command in (
+        "config endpoint http://fixture.local/v1/responses",
+        "config protocol responses",
+        "model test-model",
+        "config key fixture-setup-secret",
+    ):
+        send(h, command)
+        assert guide() == initial, command
+        echoed = "config key ********" if command.startswith("config key ") else command
+        assert h.host_console(1) == ("> " + echoed).encode()
+    h.host_key(128)
+    h.host_key(128)
+    assert guide() == initial
+    send(h, "clear")
+    assert all(row == background for row in guide())
+    send(h, "config")
+    assert guide() == initial
+    assert [h.host_console(i) for i in range(6)] == [
+        b"Settings in memory only: no mounted /data",
+        b"API key: in memory",
+        b"Model: test-model",
+        b"Protocol: responses",
+        b"Endpoint: http://fixture.local/v1/responses",
+        b"> config",
+    ]
+    send(h, "config key-clear")
+    h.host_key(128)  # Back to chat with the endpoint and model set above.
+    print(
+        "PASS: all four CLI setup steps stay visible across commands and F1; config reopens the guide and reports masked key status after clear."
+    )
+
+
 def response(mode):
     records = (
         [
@@ -259,8 +304,7 @@ def run():
     h.host_key(129)
     h.host_key(8)
     h.host_key(8)
-    h.host_command(b"config endpoint http://fixture.local/v1/responses")
-    h.host_command(b"model test-model")
+    check_model_setup(h)
     for i in range(10):
         if i == 4:
             h.host_key(128)
