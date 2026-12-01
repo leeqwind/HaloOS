@@ -5,6 +5,7 @@ u64 entry_tsc;
 static const Guid gop_guid = {
     0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}};
 Display screen;
+bool bios_boot;
 size_t conventional_bytes;
 static __declspec(align(16)) u8 memory_map[128 * 1024];
 void enter_kernel(void *pool, size_t bytes);

@@ -45,7 +45,8 @@ enum HaloError {
     H_NOTDIR = -9,
     H_BADIMAGE = -10,
     H_CANCELLED = -11,
-    H_FAULT = -12
+    H_FAULT = -12,
+    H_CROSS_DEVICE = -13
 };
 enum HaloOpen { H_RDONLY, H_CREATE_NEW, H_TRUNCATE, H_APPEND };
 typedef struct {

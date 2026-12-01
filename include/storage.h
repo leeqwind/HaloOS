@@ -6,11 +6,17 @@ enum { DISKS = 8, OPEN_FILES = 12 };
 typedef struct {
     u64 sectors;
     unsigned port;
-    bool online, needs_flush;
+    bool online, needs_flush, ide;
 } BlockDisk;
 extern BlockDisk disks[DISKS];
 extern unsigned disk_count;
-void ahci_probe(void);
+void storage_probe(void);
+void ide_probe(unsigned bus, unsigned dev, unsigned fn, unsigned programming_if);
+bool ide_io(unsigned drive, u64 lba, unsigned count, void *buf, bool write);
+bool ide_flush(unsigned drive);
+bool fs_volume_ready(unsigned volume);
+bool fs_root(const char *canonical);
+const char *fs_fatpath(const char *canonical, char out[HALO_PATH]);
 bool block_io(unsigned drive, u64 lba, unsigned sectors, void *buf, bool write);
 bool block_flush(unsigned drive);
 void worker_yield(void);
@@ -25,6 +31,7 @@ typedef struct {
 } FileHandle;
 typedef struct {
     char cwd[HALO_PATH], stage[HALO_PATH], target[HALO_PATH];
+    char moving_from[HALO_PATH], moving_to[HALO_PATH];
     FileHandle handles[OPEN_FILES];
 } FsClient;
 typedef struct {

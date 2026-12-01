@@ -420,7 +420,8 @@ static void cmd_net(const char *s) {
     status(network_info());
 }
 static void cmd_version(const char *args) {
-    status(*args ? "Usage: version" : HALO_RELEASE " (x86_64, UEFI)");
+    status(*args ? "Usage: version" : bios_boot ? HALO_RELEASE " (x86_64, BIOS)"
+                                                : HALO_RELEASE " (x86_64, UEFI)");
 }
 static void cmd_help(const char *s) {
     (void)s;

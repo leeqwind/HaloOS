@@ -35,8 +35,8 @@ bool power_pending(void) {
 void power_request(PowerAction action) {
     if (power_pending() || (action != POWER_SHUTDOWN && action != POWER_REBOOT))
         return;
-    if (!firmware_can_reset()) {
-        system_notice("UEFI ResetSystem unavailable");
+    if (!(action == POWER_SHUTDOWN ? firmware_can_shutdown() : firmware_can_reset())) {
+        system_notice(bios_boot ? "ACPI S5 unavailable" : "UEFI ResetSystem unavailable");
         return;
     }
     requested_power = action;
@@ -62,7 +62,8 @@ void power_dispatch(void) {
     system_notice(requested_power == POWER_SHUTDOWN ? "Powering off..." : "Rebooting...");
     app_draw();
     firmware_reset(requested_power);
-    power_abort("Firmware returned from ResetSystem. Power action failed.");
+    power_abort(bios_boot ? "BIOS power action returned without completing."
+                          : "Firmware returned from ResetSystem. Power action failed.");
 }
 static int flush_client(FsClient *c) {
     int rc = 0;
@@ -171,6 +172,9 @@ void shell_finished(u32 pid, int code) {
 bool fs_in_use(const char *p) {
     if (fs_contains(p, shell_fs.cwd))
         return true;
+    for (unsigned j = 0; j < OPEN_FILES; j++)
+        if (shell_fs.handles[j].kind && fs_contains(p, shell_fs.handles[j].path))
+            return true;
     for (unsigned i = 0; i < TASKS; i++) {
         Task *t = tasks + i;
         if (t->state == UNUSED)
@@ -186,18 +190,23 @@ bool fs_in_use(const char *p) {
 bool stage_private(FsClient *caller, const char *p) {
     for (unsigned i = 0; i < TASKS; i++) {
         FsClient *c = &tasks[i].fs;
-        if (tasks[i].state != UNUSED && c != caller && *c->stage && fs_contains(c->stage, p))
+        if (tasks[i].state == UNUSED || c == caller)
+            continue;
+        if (*c->stage && fs_contains(c->stage, p))
+            return true;
+        if (*c->moving_from && (fs_contains(c->moving_from, p) || fs_contains(p, c->moving_from) ||
+                               fs_contains(c->moving_to, p) || fs_contains(p, c->moving_to)))
             return true;
     }
     return false;
 }
 static void list_disks(void) {
     if (!disk_count)
-        console_line("No SATA data disk. Add a VMware SATA hard disk.");
+        console_line("No data disk. Add a VMware SATA or IDE hard disk.");
     for (unsigned i = 0; i < disk_count; i++) {
         char b[128] = "disk ";
         format_uint(b, sizeof b, i);
-        append(b, sizeof b, "  SATA port ");
+        append(b, sizeof b, disks[i].ide ? "  IDE unit " : "  SATA port ");
         format_uint(b, sizeof b, disks[i].port);
         append(b, sizeof b, "  ");
         format_uint(b, sizeof b, disks[i].sectors / 2048);
@@ -247,8 +256,9 @@ static void shell_job(HaloArgs *a) {
         if (rc < 0)
             report(rc);
         else {
-            settings_load();
-            console_line("Mounted /data; native tools installed in /data/bin.");
+            if ((int)d == fs_mounted())
+                settings_load();
+            console_line(fs_disk_state(d));
         }
         return;
     }
@@ -318,7 +328,9 @@ bool os_command(const char *s) {
         if (a.count != 1 || bg)
             report(H_INVALID);
         else if (!strcmp(cmd, "power")) {
-            console_line(firmware_can_reset() ? "UEFI ResetSystem: ready"
+            console_line(bios_boot ? (firmware_can_shutdown() ? "BIOS reboot and ACPI S5: ready"
+                                                              : "BIOS reboot ready; ACPI S5 unavailable")
+                          : firmware_can_reset() ? "UEFI ResetSystem: ready"
                                               : "UEFI ResetSystem: unavailable");
             console_line(acpi_button_status());
         } else
@@ -455,7 +467,20 @@ static int service_call(Task *t) {
     case H_RENAME:
         if (!space_string(m, b, q, sizeof q))
             return H_INVALID;
-        return fs_move(fs, p, q);
+        rc = fs_move(fs, p, q);
+        if (rc == H_CROSS_DEVICE) {
+            // Hold both names until the file utility finishes its copy/sync/remove sequence.
+            char from[HALO_PATH], to[HALO_PATH];
+            rc = fs_path(fs, p, from, false);
+            if (!rc)
+                rc = fs_path(fs, q, to, true);
+            if (rc < 0)
+                return rc;
+            strcpy(fs->moving_from, from);
+            strcpy(fs->moving_to, to);
+            return H_CROSS_DEVICE;
+        }
+        return rc;
     case H_STAGE: {
         if (!space_string(m, b, q, sizeof q) || !space_range(m, c, HALO_PATH, true))
             return H_INVALID;
@@ -482,7 +507,7 @@ static int service_call(Task *t) {
         rc = fs_path(fs, p, canonical, false);
         if (rc < 0)
             return rc;
-        return !strcmp(canonical, "/data") || fs_in_use(canonical) ? H_BUSY : 0;
+        return fs_root(canonical) || fs_in_use(canonical) ? H_BUSY : 0;
     }
     case H_SPAWN: {
         HaloArgs args;
@@ -508,7 +533,7 @@ void task_io(Task *t) {
     }
 }
 static void work(void) {
-    ahci_probe();
+    storage_probe();
     fs_probe();
     settings_load();
     for (;;) {

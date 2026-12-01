@@ -13,8 +13,8 @@ const char *os_error(int code) {
                                   "not a directory",
                                   "invalid HPX image",
                                   "cancelled",
-                                  "process fault"};
-    return code <= 0 && code >= H_FAULT ? names[-code] : "error";
+                                  "process fault", "move across volumes requires copy"};
+    return code <= 0 && code >= H_CROSS_DEVICE ? names[-code] : "error";
 }
 static int result(FRESULT r) {
     switch (r) {
@@ -48,8 +48,19 @@ bool fs_contains(const char *root, const char *path) {
     size_t n = strlen(root);
     return !strncmp(root, path, n) && (path[n] == 0 || path[n] == '/');
 }
-static const char *fatpath(const char *p) {
-    return p[5] ? p + 5 : "/";
+static unsigned volume_id(const char *p) {
+    return p[5] >= '1' && p[5] < '0' + DISKS ? (unsigned)(p[5] - '0') : 0;
+}
+bool fs_root(const char *p) {
+    return !p[5 + (volume_id(p) != 0)];
+}
+const char *fs_fatpath(const char *p, char out[HALO_PATH]) {
+    unsigned v = volume_id(p);
+    const char *relative = p + 5 + (v != 0);
+    out[0] = (char)('0' + v);
+    out[1] = ':';
+    strcpy(out + 2, *relative ? relative : "/");
+    return out;
 }
 static bool add_component(char *dst, const char *s) {
     if (strlen(dst) + strlen(s) + 2 > HALO_PATH)
@@ -59,17 +70,25 @@ static bool add_component(char *dst, const char *s) {
     return true;
 }
 int fs_path(FsClient *c, const char *name, char out[HALO_PATH], bool missing) {
-    if (fs_mounted() < 0)
-        return H_NOENT;
+    char fat[HALO_PATH];
     if (!*name)
         return H_INVALID;
     if (*name == '/') {
-        if (!fs_contains("/data", name))
+        if (strncmp(name, "/data", 5))
             return H_DENIED;
         strcpy(out, "/data");
+        unsigned v = volume_id(name);
         name += 5;
+        if (v) {
+            out[5] = *name++;
+            out[6] = 0;
+        }
+        if (*name && *name != '/')
+            return H_DENIED;
     } else
         strcpy(out, c->cwd[0] ? c->cwd : "/data");
+    if (!fs_volume_ready(volume_id(out)))
+        return H_NOENT;
     while (*name) {
         while (*name == '/')
             name++;
@@ -87,7 +106,7 @@ int fs_path(FsClient *c, const char *name, char out[HALO_PATH], bool missing) {
         if (!strcmp(part, "."))
             continue;
         if (!strcmp(part, "..")) {
-            if (!strcmp(out, "/data"))
+            if (fs_root(out))
                 return H_DENIED;
             char *q = out + strlen(out);
             while (*q != '/')
@@ -101,7 +120,7 @@ int fs_path(FsClient *c, const char *name, char out[HALO_PATH], bool missing) {
         if (!add_component(out, part))
             return H_LIMIT;
         FILINFO info;
-        FRESULT r = f_stat(fatpath(out), &info);
+        FRESULT r = f_stat(fs_fatpath(out, fat), &info);
         if (r == FR_OK) {
             out[previous] = 0;
             if (!add_component(out, info.fname))
@@ -114,6 +133,7 @@ int fs_path(FsClient *c, const char *name, char out[HALO_PATH], bool missing) {
     return stage_private(c, out) ? H_BUSY : 0;
 }
 static int handle(FsClient *c, bool dir, const char *path, unsigned mode) {
+    char fat[HALO_PATH];
     char p[HALO_PATH];
     int rc = fs_path(c, path, p, !dir && mode != H_RDONLY);
     if (rc < 0)
@@ -125,8 +145,8 @@ static int handle(FsClient *c, bool dir, const char *path, unsigned mode) {
     for (int i = 0; i < OPEN_FILES; i++)
         if (!c->handles[i].kind) {
             FileHandle *h = c->handles + i;
-            FRESULT r = dir ? f_opendir(&h->obj.dir, fatpath(p))
-                            : f_open(&h->obj.file, fatpath(p), modes[mode]);
+            FRESULT r = dir ? f_opendir(&h->obj.dir, fs_fatpath(p, fat))
+                            : f_open(&h->obj.file, fs_fatpath(p, fat), modes[mode]);
             if (r != FR_OK)
                 return result(r);
             h->kind = dir ? 2 : 1;
@@ -188,16 +208,18 @@ int fs_next(FsClient *c, int fd, HaloEntry *e) {
     return 1;
 }
 int fs_stat(FsClient *c, const char *path, HaloEntry *e) {
+    char fat[HALO_PATH];
     char p[HALO_PATH];
     int rc = fs_path(c, path, p, false);
     if (rc < 0)
         return rc;
-    if (!strcmp(p, "/data")) {
-        *e = (HaloEntry){1, 0, "data"};
+    if (fs_root(p)) {
+        *e = (HaloEntry){1};
+        strcpy(e->name, p + 1);
         return 0;
     }
     FILINFO info;
-    FRESULT r = f_stat(fatpath(p), &info);
+    FRESULT r = f_stat(fs_fatpath(p, fat), &info);
     if (r != FR_OK)
         return result(r);
     entry(e, &info);
@@ -217,20 +239,23 @@ int fs_cd(FsClient *c, const char *path) {
     return rc;
 }
 int fs_mkdir(FsClient *c, const char *path) {
+    char fat[HALO_PATH];
     char p[HALO_PATH];
     int rc = fs_path(c, path, p, true);
-    return rc < 0 ? rc : result(f_mkdir(fatpath(p)));
+    return rc < 0 ? rc : result(f_mkdir(fs_fatpath(p, fat)));
 }
 int fs_remove(FsClient *c, const char *path) {
+    char fat[HALO_PATH];
     char p[HALO_PATH];
     int rc = fs_path(c, path, p, false);
     if (rc < 0)
         return rc;
-    if (!strcmp(p, "/data") || fs_in_use(p))
+    if (fs_root(p) || fs_in_use(p))
         return H_BUSY;
-    return result(f_unlink(fatpath(p)));
+    return result(f_unlink(fs_fatpath(p, fat)));
 }
 int fs_move(FsClient *c, const char *src, const char *dst) {
+    char fat[HALO_PATH], other[HALO_PATH];
     char a[HALO_PATH], b[HALO_PATH];
     int rc = fs_path(c, src, a, false);
     if (rc < 0)
@@ -238,11 +263,14 @@ int fs_move(FsClient *c, const char *src, const char *dst) {
     rc = fs_path(c, dst, b, true);
     if (rc < 0)
         return rc;
-    if (fs_contains(a, b) || !strcmp(a, "/data") || fs_in_use(a))
+    if (fs_contains(a, b) || fs_root(a) || fs_in_use(a))
         return H_DENIED;
-    return result(f_rename(fatpath(a), fatpath(b)));
+    if (volume_id(a) != volume_id(b))
+        return H_CROSS_DEVICE;
+    return result(f_rename(fs_fatpath(a, fat), fs_fatpath(b, other)));
 }
 int fs_stage(FsClient *c, const char *dst, bool directory, char out[HALO_PATH]) {
+    char fat[HALO_PATH];
     if (*c->stage)
         return H_BUSY;
     char target[HALO_PATH], tmp[HALO_PATH];
@@ -250,7 +278,7 @@ int fs_stage(FsClient *c, const char *dst, bool directory, char out[HALO_PATH]) 
     if (rc < 0)
         return rc;
     FILINFO info;
-    FRESULT stat = f_stat(fatpath(target), &info);
+    FRESULT stat = f_stat(fs_fatpath(target, fat), &info);
     if (stat == FR_OK)
         return H_EXISTS;
     if (stat != FR_NO_FILE)
@@ -267,10 +295,10 @@ int fs_stage(FsClient *c, const char *dst, bool directory, char out[HALO_PATH]) 
         format_uint(tmp, sizeof tmp, ++next_temp);
         FRESULT r;
         if (directory)
-            r = f_mkdir(fatpath(tmp));
+            r = f_mkdir(fs_fatpath(tmp, fat));
         else {
             FIL f;
-            r = f_open(&f, fatpath(tmp), FA_WRITE | FA_CREATE_NEW);
+            r = f_open(&f, fs_fatpath(tmp, fat), FA_WRITE | FA_CREATE_NEW);
             if (r == FR_OK)
                 r = f_close(&f);
         }
@@ -279,9 +307,9 @@ int fs_stage(FsClient *c, const char *dst, bool directory, char out[HALO_PATH]) 
         if (r != FR_OK)
             return result(r);
         // The new directory entry can also create a short-name alias equal to the destination.
-        FRESULT target_state = f_stat(fatpath(target), &info);
+        FRESULT target_state = f_stat(fs_fatpath(target, fat), &info);
         if (target_state != FR_NO_FILE) {
-            r = f_unlink(fatpath(tmp));
+            r = f_unlink(fs_fatpath(tmp, fat));
             if (r != FR_OK)
                 return result(r);
             if (target_state == FR_OK)
@@ -296,24 +324,26 @@ int fs_stage(FsClient *c, const char *dst, bool directory, char out[HALO_PATH]) 
     return H_LIMIT;
 }
 int fs_commit(FsClient *c) {
+    char fat[HALO_PATH], other[HALO_PATH];
     if (!*c->stage)
         return H_INVALID;
-    int r = result(f_rename(fatpath(c->stage), fatpath(c->target)));
+    int r = result(f_rename(fs_fatpath(c->stage, fat), fs_fatpath(c->target, other)));
     if (!r)
         c->stage[0] = c->target[0] = 0;
     return r;
 }
 // The staging tree belongs to the copy job. Remove children before parents on unwind.
 static int discard(char *p, unsigned depth) {
+    char fat[HALO_PATH];
     if (depth > 48)
         return H_LIMIT;
     FILINFO info;
-    FRESULT r = f_stat(fatpath(p), &info);
+    FRESULT r = f_stat(fs_fatpath(p, fat), &info);
     if (r != FR_OK)
         return result(r);
     if (info.fattrib & AM_DIR) {
         DIR dir;
-        r = f_opendir(&dir, fatpath(p));
+        r = f_opendir(&dir, fs_fatpath(p, fat));
         if (r != FR_OK)
             return result(r);
         size_t len = strlen(p);
@@ -335,7 +365,7 @@ static int discard(char *p, unsigned depth) {
         if (r != FR_OK)
             return result(r);
     }
-    return result(f_unlink(fatpath(p)));
+    return result(f_unlink(fs_fatpath(p, fat)));
 }
 int fs_release(FsClient *c) {
     int error = 0;

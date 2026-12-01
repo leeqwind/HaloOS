@@ -17,7 +17,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from image import iso
+from image import bios_loader, iso
 from native_apps import seed_assets
 from version import read_version
 
@@ -343,7 +343,55 @@ def main():
         + (FAT / "ff.c").read_bytes().split(b"*/", 1)[0]
         + b"*/\r\n"
     )
-    output = iso(efi.read_bytes(), notices, version=version)
+    bios_obj = BUILD / "obj/bios16.obj"
+    entry = BUILD / "obj/bios_entry.obj"
+    kernel = BUILD / "bios-kernel.bin"
+    run(
+        [
+            bin.parent / "x86/ml.exe",
+            "/nologo",
+            "/coff",
+            "/c",
+            "/Fo" + str(bios_obj),
+            ROOT / "kernel/bios.asm",
+        ]
+    )
+    run(
+        [
+            bin / "ml64.exe",
+            "/nologo",
+            "/c",
+            "/Fo" + str(entry),
+            ROOT / "kernel/bios_entry.asm",
+        ]
+    )
+    run(
+        [
+            bin / "link.exe",
+            "/nologo",
+            "/machine:x64",
+            "/subsystem:native",
+            "/entry:bios_entry",
+            "/base:0x1000000",
+            "/fixed",
+            "/dynamicbase:no",
+            "/nodefaultlib",
+            "/opt:ref",
+            "/opt:icf",
+            "/Brepro",
+            "/map:" + str(BUILD / "bios-kernel.map"),
+            "/out:" + str(kernel),
+            entry,
+            "@" + str(rsp),
+        ]
+    )
+    output = iso(
+        efi.read_bytes(),
+        notices,
+        bios_loader(bios_obj.read_bytes()),
+        kernel.read_bytes(),
+        version=version,
+    )
     if len(output) > 32 * 1024 * 1024:
         raise ValueError("ISO over 32 MiB")
     release = BUILD / f"HaloOS-{version}-x86_64.iso"

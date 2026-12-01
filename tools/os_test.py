@@ -16,7 +16,7 @@ def compile_fixture():
     headers = [build.ROOT / "include", build.FAT, *includes]
     libs = [includes[0].parent / "lib/x64", sdk / "um/x64", sdk / "ucrt/x64"]
     objects = []
-    for file in ("tests/os.c", "kernel/ahci.c", "user/files.c"):
+    for file in ("tests/os.c", "kernel/ahci.c", "kernel/ide.c", "user/files.c"):
         src = build.ROOT / file
         obj = out / ("fixture_" + src.stem + ".obj")
         build.run(
@@ -111,6 +111,19 @@ def main():
             subprocess.run([exe, phase, disk], check=True, timeout=120)
             if phase in ("format", "remount"):
                 check_partition(disk)
+        second = Path(temp) / "ide.img"
+        with second.open("wb") as f:
+            f.truncate(128 * 1024 * 1024)
+        for phase in ("multi-format", "multi-remount"):
+            subprocess.run([exe, phase, disk, second], check=True, timeout=120)
+            check_partition(second)
+        with tempfile.TemporaryDirectory(dir=temp) as fresh:
+            pair = [Path(fresh) / name for name in ("sata.img", "ide.img")]
+            for path in pair:
+                with path.open("wb") as f:
+                    f.truncate(128 * 1024 * 1024)
+            for phase in ("ide-first", "ide-add-sata", "ide-remount"):
+                subprocess.run([exe, phase, *pair], check=True, timeout=120)
     print(
         "PASS: independent MBR and FAT32 BPB checks, fresh-process remount and temporary-image cleanup."
     )

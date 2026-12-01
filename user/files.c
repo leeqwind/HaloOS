@@ -132,8 +132,20 @@ int program(unsigned n, const char **v) {
         return list(n == 2 ? v[1] : ".");
     if (same(cmd, "mkdir") && n == 2)
         return (int)call1(H_MKDIR, v[1]);
-    if (same(cmd, "mv") && n == 3)
-        return (int)call2(H_RENAME, v[1], v[2]);
+    if (same(cmd, "mv") && n == 3) {
+        int rc = (int)call2(H_RENAME, v[1], v[2]);
+        if (rc != H_CROSS_DEVICE)
+            return rc;
+        HaloEntry entry;
+        rc = (int)call2(H_STAT, v[1], &entry);
+        if (!rc)
+            rc = copy(v[1], v[2], 1);
+        if (!rc)
+            rc = (int)call0(H_SYNC);
+        if (!rc && entry.directory)
+            rc = tree(v[1], 0, 1, 0);
+        return rc < 0 ? rc : (int)call1(H_UNLINK, v[1]);
+    }
     if (same(cmd, "cp") && n == 3)
         return copy(v[1], v[2], 0);
     if (same(cmd, "cp") && n == 4 && same(v[1], "-r"))

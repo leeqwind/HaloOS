@@ -80,7 +80,7 @@ failed:
     p[CMD] &= ~1u;
     return false;
 }
-void ahci_probe(void) {
+static void scan_controllers(bool ide) {
     for (unsigned bus = 0; bus < 256; bus++) {
         worker_checkpoint();
         for (unsigned dev = 0; dev < 32; dev++)
@@ -91,7 +91,13 @@ void ahci_probe(void) {
                         break;
                     continue;
                 }
-                if ((pci_read(bus, dev, fn, 8) >> 8) != 0x010601)
+                u32 class_code = pci_read(bus, dev, fn, 8);
+                if (ide) {
+                    if ((class_code >> 16) == 0x0101)
+                        ide_probe(bus, dev, fn, (class_code >> 8) & 255);
+                    continue;
+                }
+                if ((class_code >> 8) != 0x010601)
                     continue;
                 u32 bar = pci_read(bus, dev, fn, 0x24);
                 if (!bar || (bar & 7))
@@ -152,9 +158,15 @@ void ahci_probe(void) {
             }
     }
 }
+void storage_probe(void) {
+    scan_controllers(false); // Preserve SATA disk order when adding an IDE controller.
+    scan_controllers(true);
+}
 bool block_io(unsigned d, u64 lba, unsigned count, void *buf, bool write) {
     if (d >= disk_count || !count || lba >= disks[d].sectors || count > disks[d].sectors - lba)
         return false;
+    if (disks[d].ide)
+        return disks[d].online && ide_io(d, lba, count, buf, write);
     while (count) {
         unsigned n = count > 512 ? 512 : count;
         unsigned bytes = n * 512;
@@ -175,7 +187,8 @@ bool block_io(unsigned d, u64 lba, unsigned count, void *buf, bool write) {
     return true;
 }
 bool block_flush(unsigned d) {
-    if (d >= disk_count || !issue(d, 0xea, 0, 0, 0, false))
+    if (d >= disk_count || !disks[d].online ||
+        !(disks[d].ide ? ide_flush(d) : issue(d, 0xea, 0, 0, 0, false)))
         return false;
     disks[d].needs_flush = false;
     return true;

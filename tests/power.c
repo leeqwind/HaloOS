@@ -6,6 +6,7 @@
 enum { BIT = 1 << 8 };
 static u16 status_a, status_b, enable_a, enable_b, control;
 static unsigned smi_calls, resets, last_type;
+static bool legacy_reset;
 static bool bad_io, use_mmio;
 static void reset_stub(unsigned type, Status status, size_t n, void *data) {
     if (status || n || data)
@@ -31,7 +32,9 @@ u16 power_read16(bool mmio, u64 a) {
     return 0;
 }
 void power_write16(bool mmio, u64 a, u16 value) {
-    if (mmio == use_mmio && a == (use_mmio ? 0xfed84000 : 0x1000))
+    if (a == 0x300 && !mmio)
+        control = value;
+    else if (mmio == use_mmio && a == (use_mmio ? 0xfed84000 : 0x1000))
         status_a &= ~value;
     else if (mmio == use_mmio && a == (use_mmio ? 0xfed84002 : 0x1002))
         enable_a = value;
@@ -43,6 +46,10 @@ void power_write16(bool mmio, u64 a, u16 value) {
         bad_io = true;
 }
 void power_out8(u16 port, u8 value) {
+    if (port == 0x64 && value == 0xfe) {
+        legacy_reset = true;
+        return;
+    }
     if (port != 0xb2 || value != 0xa1)
         bad_io = true;
     smi_calls++;
@@ -165,8 +172,27 @@ __declspec(dllexport) int host_power_test(void) {
     CHECK(decode_scancode(0xe0) == 0 && decode_scancode(0x5e) == KEY_POWER);
     CHECK(decode_scancode(0xe0) == 0 && decode_scancode(0x5e) == 0);
     CHECK(decode_scancode(0xe0) == 0 && decode_scancode(0xde) == 0);
-    CHECK(!bad_io);
+    // The legacy path can discover the RSDP in the last 128 KiB of BIOS ROM.
+    u8 *rom = VirtualAlloc((void *)0xe0000, 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CHECK(rom);
+    memcpy(rom + 16, rsdp, 36);
+    Descriptor ranges[] = {map, {0, 0, (u64)rom, 0, 16, 0}};
+    u8 *dsdt = mem + 1024;
+    const u8 s5[] = {8, 0x5c, '_', 'S', '5', '_', 0x12, 6, 2, 0x0a, 5, 0x0a, 5};
+    memcpy(dsdt + 36, s5, sizeof s5);
+    header(dsdt, "DSDT", 36 + sizeof s5);
+    set32(f + 40, (u32)(uintptr_t)dsdt);
+    fix_sum(f, 116, 9);
+    bios_boot = true;
+    bios_discover_power(ranges, 2, 0);
+    CHECK(firmware_can_reset() && firmware_can_shutdown());
+    firmware_reset(POWER_SHUTDOWN);
+    CHECK(control == 0x3401);
+    firmware_reset(POWER_REBOOT);
+    CHECK(legacy_reset && !bad_io);
+    VirtualFree(rom, 0, MEM_RELEASE);
 done:
+    bios_boot = false;
     VirtualFree(mem, 0, MEM_RELEASE);
     return error;
 }

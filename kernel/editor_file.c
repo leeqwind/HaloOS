@@ -24,7 +24,7 @@ static bool text_file(const char *s, unsigned length) {
     return true;
 }
 void editor_open(FsClient *fs, const char *name) {
-    if (editor.active || fs_mounted() < 0) {
+    if (editor.active || !disk_count) {
         console_line(editor.active ? "edit: already open" : "edit: no mounted /data");
         return;
     }
@@ -92,7 +92,8 @@ static int compare_disk(FsClient *fs) {
     if (fs_in_use(editor.path))
         return H_BUSY;
     FILINFO attr;
-    if (f_stat(editor.path + 5, &attr) != FR_OK)
+    char fat[HALO_PATH];
+    if (f_stat(fs_fatpath(editor.path, fat), &attr) != FR_OK)
         return H_IOERR;
     if (attr.fattrib & AM_RDO)
         return H_DENIED;
@@ -121,7 +122,11 @@ static int write_file(FsClient *fs) {
     char tmp[HALO_PATH], backup[HALO_PATH];
     int fd = H_LIMIT;
     for (unsigned i = 0; i < 100; i++) {
-        strcpy(tmp, "/data/HE");
+        strcpy(tmp, editor.path);
+        char *slash = strchr(tmp + 1, '/');
+        if (!slash)
+            return H_DENIED;
+        strcpy(slash, "/HE");
         format_uint(tmp, sizeof tmp, ++temp_id % 1000000);
         strcpy(backup, tmp);
         strcat(tmp, ".TMP");

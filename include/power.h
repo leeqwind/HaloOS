@@ -10,6 +10,8 @@ void power_write16(bool mmio, u64 address, u16 value);
 void power_out8(u16 port, u8 value);
 void firmware_reset_call(ResetService reset, unsigned type);
 bool firmware_can_reset(void);
+bool firmware_can_shutdown(void);
+void bios_discover_power(const Descriptor *ranges, unsigned count, u32 ebda);
 void firmware_reset(PowerAction action);
 
 void power_request(PowerAction action);

@@ -13,6 +13,7 @@ typedef struct {
     unsigned width, height, stride, format;
 } Display;
 extern Display screen;
+extern bool bios_boot;
 extern volatile u64 ticks;
 extern size_t conventional_bytes;
 extern u64 entry_tsc, first_frame_ms;

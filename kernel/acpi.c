@@ -18,6 +18,8 @@ typedef struct {
 } MemoryMap;
 static Button button;
 static ResetService reset_service;
+static Register sleep_a, sleep_b;
+static u16 sleep_type[2];
 static enum { DISABLED, INIT, WAIT_SCI, ARMED } state;
 static u64 next_poll, deadline;
 // Byte offsets in the packed FADT. Extended register addresses are optional.
@@ -113,6 +115,52 @@ static bool read_fadt(const u8 *f) {
     button = b;
     return true;
 }
+// VMware exposes S5 as a constant AML Name(_S5_, Package(...)).
+// Accept only this literal form. Dynamic AML requires an interpreter.
+static void read_sleep(const MemoryMap *map, const u8 *f) {
+    u64 address = word32(f + 40);
+    if (word32(f + 4) >= 148 && word64(f + 140))
+        address = word64(f + 140);
+    const u8 *d = table(map, address, "DSDT", 36);
+    if (!d)
+        return;
+    const u8 *end = d + word32(d + 4);
+    for (const u8 *p = d + 36; end - p >= 10; p++) {
+        if (*p != 0x08)
+            continue;
+        const u8 *q = p + 1 + (p[1] == 0x5c);
+        if (memcmp(q, "_S5_", 4) || q[4] != 0x12)
+            continue;
+        q += 5;
+        unsigned extra = *q >> 6, length = *q & (extra ? 15 : 63);
+        if (end - q < (int)extra + 1)
+            continue;
+        for (unsigned j = 0; j < extra; j++)
+            length |= (unsigned)q[j+1] << (4 + j*8);
+        if (length > (size_t)(end - q) || length < extra + 4)
+            continue;
+        const u8 *limit = q + length;
+        q += extra + 1;
+        if (*q++ < 2)
+            continue;
+        unsigned n = 0;
+        for (; n < 2 && q < limit; n++) {
+            unsigned value = *q++;
+            if (value == 0x0a && q < limit)
+                value = *q++;
+            else if (value > 1)
+                break;
+            if (value > 7)
+                break;
+            sleep_type[n] = (u16)(value << 10);
+        }
+        if (n == 2) {
+            sleep_a = fixed_register(f, FADT_PM1A_CNT, FADT_X_PM1A_CNT, 2);
+            sleep_b = fixed_register(f, 68, 184, 2);
+            return;
+        }
+    }
+}
 static bool read_root(const MemoryMap *map, u64 address, bool wide) {
     const u8 *p = table(map, address, wide ? "XSDT" : "RSDT", 36);
     unsigned step = wide ? 8 : 4;
@@ -120,6 +168,8 @@ static bool read_root(const MemoryMap *map, u64 address, bool wide) {
         return false;
     for (unsigned i = 36; i < word32(p + 4); i += step) {
         const u8 *f = table(map, wide ? word64(p + i) : word32(p + i), "FACP", 116);
+        if (f && bios_boot)
+            read_sleep(map, f);
         if (f && read_fadt(f))
             return true;
     }
@@ -136,6 +186,20 @@ static bool discover_button(const MemoryMap *map, u64 addr) {
             return true;
     }
     return read_root(map, word32(p + 16), false);
+}
+void bios_discover_power(const Descriptor *ranges, unsigned count, u32 ebda) {
+    MemoryMap map = {(const u8 *)ranges, count * sizeof *ranges, sizeof *ranges};
+    for (unsigned pass = 0; pass < 2; pass++) {
+        if (!pass && (ebda < 0x80000 || ebda >= 0xa0000))
+            continue;
+        u32 start = pass ? 0xe0000 : ebda;
+        u32 end = pass ? 0x100000 : start + 1024;
+        for (u32 p = start; p < end; p += 16)
+            if (discover_button(&map, p)) {
+                state = INIT;
+                return;
+            }
+    }
 }
 void power_discover(const System *st, const void *data, size_t bytes, size_t stride) {
     state = DISABLED;
@@ -201,7 +265,10 @@ bool acpi_power_button(u64 now) {
     return pressed;
 }
 bool firmware_can_reset(void) {
-    return reset_service != NULL;
+    return bios_boot || reset_service != NULL;
+}
+bool firmware_can_shutdown(void) {
+    return bios_boot ? sleep_a.address != 0 : firmware_can_reset();
 }
 const char *acpi_button_status(void) {
     if (state == ARMED)
@@ -211,6 +278,20 @@ const char *acpi_button_status(void) {
     return "ACPI fixed power button: initializing";
 }
 void firmware_reset(PowerAction action) {
+    if (bios_boot) {
+        if (action == POWER_REBOOT)
+            power_out8(0x64, 0xfe);
+        if (action == POWER_SHUTDOWN && sleep_a.address) {
+            Register regs[] = {sleep_a, sleep_b};
+            for (unsigned i = 0; i < 2; i++)
+                if (regs[i].address) {
+                    u16 control = power_read16(regs[i].mmio, regs[i].address);
+                    power_write16(regs[i].mmio, regs[i].address,
+                                  (control & ~0x3c00) | sleep_type[i] | 0x2000);
+                }
+        }
+        return;
+    }
     if (reset_service && (action == POWER_SHUTDOWN || action == POWER_REBOOT))
         firmware_reset_call(reset_service, action == POWER_SHUTDOWN ? 2 : 0);
 }

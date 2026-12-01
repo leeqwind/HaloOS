@@ -17,6 +17,90 @@
     } while (0)
 enum { SECTORS = 262144 };
 static FILE *image;
+static FILE *ide_image;
+static bool ide_native;
+static u8 ata_regs[8], previous[8], ata_status, ata_command, sector_data[512];
+static unsigned word_index, remaining, ide_flushes;
+static u64 sector_number;
+static unsigned channel_base(void) {
+    return ide_native ? 0xc100 : 0x170;
+}
+static void read_sector(void) {
+    CHECK(!_fseeki64(ide_image, sector_number * 512, SEEK_SET));
+    CHECK(fread(sector_data, 1, 512, ide_image) == 512);
+}
+u8 ata_in(u16 port) {
+    return port == channel_base() + 7 ? ata_status : 0;
+}
+void ata_out(u16 port, u8 value) {
+    unsigned base = channel_base();
+    if (port < base || port >= base + 8)
+        return;
+    unsigned r = port - base;
+    previous[r] = ata_regs[r];
+    ata_regs[r] = value;
+    if (r != 7)
+        return;
+    word_index = 0;
+    ata_command = value;
+    if (!(ata_regs[6] & 0x10)) {
+        ata_status = 0x41; // ATAPI master rejects IDENTIFY DEVICE.
+        return;
+    }
+    ata_status = 0x48;
+    if (value == 0xec) {
+        u16 words[256] = {0};
+        words[49] = 0x200;
+        words[83] = ide_native ? 0x4400 : 0x4000;
+        words[(ide_native ? 100 : 60) + 1] = SECTORS >> 16;
+        memcpy(sector_data, words, 512);
+        remaining = 1;
+    } else if (value == (ide_native ? 0xea : 0xe7)) {
+        CHECK(!fflush(ide_image));
+        ide_flushes++;
+        ata_status = 0x40;
+    } else {
+        CHECK(value == (ide_native ? 0x24 : 0x20) || value == (ide_native ? 0x34 : 0x30));
+        remaining = ata_regs[2];
+        sector_number = ata_regs[3] | (ata_regs[4] << 8) | (ata_regs[5] << 16);
+        if (ide_native) {
+            CHECK(!previous[2]);
+            for (unsigned j = 0; j < 3; j++)
+                sector_number |= (u64)previous[j+3] << (24+8*j);
+        } else
+            sector_number |= (u64)(ata_regs[6] & 15) << 24;
+        CHECK(remaining && sector_number + remaining <= SECTORS);
+        if (value == 0x20 || value == 0x24)
+            read_sector();
+    }
+}
+static void next_word(bool write) {
+    if (++word_index != 256)
+        return;
+    if (write) {
+        CHECK(!_fseeki64(ide_image, sector_number * 512, SEEK_SET));
+        CHECK(fwrite(sector_data, 1, 512, ide_image) == 512);
+    }
+    word_index = 0;
+    sector_number++;
+    if (!--remaining)
+        ata_status = 0x40;
+    else if (!write)
+        read_sector();
+}
+u16 ata_read(u16 port) {
+    CHECK(port == channel_base() && ata_status == 0x48);
+    u16 value;
+    memcpy(&value, sector_data + word_index * 2, 2);
+    next_word(false);
+    return value;
+}
+void ata_write(u16 port, u16 value) {
+    CHECK(port == channel_base() && ata_status == 0x48 && (ata_command == 0x34 || ata_command == 0x30));
+    memcpy(sector_data + word_index * 2, &value, 2);
+    next_word(true);
+}
+bool bios_boot;
 static volatile u32 *mmio;
 static unsigned writes, reads, flushes;
 static unsigned resets, cancels, flushes_at_reset;
@@ -29,6 +113,9 @@ bool acpi_power_button(u64 now) {
     return pressed;
 }
 bool firmware_can_reset(void) {
+    return reset_available;
+}
+bool firmware_can_shutdown(void) {
     return reset_available;
 }
 const char *acpi_button_status(void) {
@@ -71,6 +158,13 @@ static void disk_bytes(u64 offset, void *buf, unsigned bytes, bool write) {
     CHECK((write ? fwrite(buf, 1, bytes, image) : fread(buf, 1, bytes, image)) == bytes);
 }
 unsigned pci_read(unsigned bus, unsigned dev, unsigned fn, unsigned reg) {
+    if (!bus && dev == 5 && !fn && ide_image) {
+        if (reg == 8)
+            return ide_native ? 0x01010400 : 0x01010000;
+        if (reg == 0x18 || reg == 0x1c)
+            return reg == 0x18 ? 0xc101 : 0xc109;
+        return reg == 0 ? 0x71118086 : 0;
+    }
     if (bus || dev != 7 || fn)
         return UINT32_MAX;
     switch (reg) {
@@ -85,6 +179,10 @@ unsigned pci_read(unsigned bus, unsigned dev, unsigned fn, unsigned reg) {
     }
 }
 void pci_write(unsigned bus, unsigned dev, unsigned fn, unsigned reg, unsigned value) {
+    if (dev == 5) {
+        CHECK(ide_image && !bus && !fn && reg == 4 && (value & 1));
+        return;
+    }
     CHECK(!bus && dev == 7 && !fn && reg == 4 && (value & 6) == 6);
 }
 static u8 *dma(volatile u32 *regs) {
@@ -534,7 +632,12 @@ static void copy_checks(void) {
     CHECK(!editor.active && !fs_stat(&shell_fs, "small.txt", &info) && info.size == EDIT_LIMIT);
 }
 int main(int argc, char **argv) {
-    CHECK(argc == 3);
+    CHECK(argc == 3 || argc == 4);
+    if (argc == 4) {
+        ide_image = fopen(argv[3], "r+b");
+        CHECK(ide_image);
+        ide_native = !strcmp(argv[1], "multi-remount");
+    }
     image = fopen(argv[2], "r+b");
     CHECK(image);
     // The guest PCI BAR is 32-bit. Simulate one ATA disk plus an optical port to skip.
@@ -549,9 +652,61 @@ int main(int argc, char **argv) {
     heap_init(heap, sizeof heap);
     process_enabled = true;
     worker_start();
-    if (!strcmp(argv[1], "iso"))
+    if (!strcmp(argv[1], "iso") || !strcmp(argv[1], "ide-first"))
         mmio[3] = 0;
     storage_poll();
+    if (!strncmp(argv[1], "ide-", 4)) {
+        if (!strcmp(argv[1], "ide-first")) {
+            CHECK(disk_count == 1 && disks[0].ide && fs_mounted() < 0);
+            cmd("disk init 0");
+            cmd("disk init 0 CONFIRM");
+            filecmd("write identity original-IDE", 0);
+        } else {
+            CHECK(disk_count == 2 && fs_mounted() == 1 && disks[1].ide);
+            expect_contents("identity", "original-IDE", 12);
+            if (!strcmp(argv[1], "ide-add-sata")) {
+                cmd("disk init 0");
+                cmd("disk init 0 CONFIRM");
+                filecmd("write /data1/identity added-SATA", 0);
+            } else
+                expect_contents("/data1/identity", "added-SATA", 10);
+        }
+        CHECK(!fclose(ide_image) && !fclose(image));
+        puts("PASS: IDE primary volume and stable settings mount after adding a SATA disk.");
+        return 0;
+    }
+    if (ide_image) {
+        CHECK(disk_count == 2 && !disks[0].ide && disks[1].ide && disks[1].port == 3);
+        CHECK(disks[1].sectors == SECTORS && fs_mounted() == 0);
+        if (!ide_native) {
+            cmd("disk init 1");
+            cmd("disk init 1 CONFIRM");
+            CHECK(fs_volume_ready(1) && ide_flushes);
+            filecmd("mkdir /data1/project", 0);
+            filecmd("write /data1/project/a IDE", 0);
+            filecmd("cp -r /data1/project /data/from-ide", 0);
+            filecmd("mv /data1/project /data/from-ide", H_EXISTS);
+            expect_contents("/data1/project/a", "IDE", 3);
+            filecmd("mv /data/from-ide /data1/moved", 0);
+            filecmd("rm -r /data1", H_BUSY);
+            filecmd("cp /data1/project/a /data/from-ide", 0);
+            cmd("cd /data1/project");
+            cmd("edit a");
+            keys("$a!\033:wq\r");
+            poll();
+            CHECK(!editor.active);
+            expect_contents("a", "IDE!", 4);
+        } else {
+            CHECK(fs_volume_ready(1) && !writes && !ide_flushes);
+            expect_contents("/data/from-ide", "IDE", 3);
+            expect_contents("/data1/moved/a", "IDE", 3);
+            expect_contents("/data1/project/a", "IDE!", 4);
+        }
+        CHECK(!fs_power_sync() && ide_flushes && flushes);
+        CHECK(!fclose(ide_image) && !fclose(image));
+        puts("PASS: mixed SATA/IDE volumes, secondary slave PIO, cross-volume files and remount.");
+        return 0;
+    }
     if (!strcmp(argv[1], "iso")) {
         CHECK(!disk_count && fs_mounted() < 0);
         app_key(KEY_MODE);
