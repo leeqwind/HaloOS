@@ -12,6 +12,16 @@ HaloOS is an x86_64 operating system built for conversations with large language
 | Conversation extensions | Built-in guidance and read-only guest file queries available by default, with selectable built-in and disk-backed custom extensions |
 | Storage and extensions | Optional IDE or SATA data disks, FAT32 persistence, and independently executable HPX command-line programs |
 
+## Screenshots
+
+### Chat interface
+
+![HaloOS chat listing files from the guest data disk](docs/imgs/chat-page.png)
+
+### Command line
+
+![HaloOS command line showing file listings, running tasks, and command help](docs/imgs/command-page.png)
+
 ## From source to your first conversation
 
 1. **Build the image.** On a Windows x64 host with Python 3.12+, Visual Studio 2022 C++ x86/x64 Build Tools, and the Windows SDK, run these commands from the repository root. The first build downloads its dependencies.

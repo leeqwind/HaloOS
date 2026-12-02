@@ -12,6 +12,16 @@ HaloOS 是专为大语言模型对话设计的 x86_64 操作系统。它从一�
 | 对话扩展 | 默认提供内置指导和只读来宾文件查询，可按需选择内置扩展或从数据盘加载自定义扩展 |
 | 数据与扩展 | 可选 IDE 或 SATA 数据盘，FAT32 持久化，独立运行的 HPX 命令行程序 |
 
+## 界面截图
+
+### 聊天界面
+
+![HaloOS 在聊天界面中列出来宾数据盘上的文件](docs/imgs/chat-page.png)
+
+### 命令行
+
+![HaloOS 命令行显示目录列表、运行中的任务和命令帮助](docs/imgs/command-page.png)
+
 ## 从源码到第一轮对话
 
 1. **构建镜像。** 在安装了 Python 3.12+、Visual Studio 2022 C++ x86/x64 Build Tools 和 Windows SDK 的 Windows x64 主机上，从仓库根目录运行下列命令。首次构建需要联网获取依赖。
