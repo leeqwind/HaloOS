@@ -1,6 +1,6 @@
 # Networking and connection diagnostics
 
-[Project home](../README.md) · [简体中文](zh-CN/networking.md)
+[Project home](../README.md) | [简体中文](zh-CN/networking.md)
 
 ## Locate the model service
 

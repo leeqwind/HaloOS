@@ -1,6 +1,6 @@
 # Shell, persistent storage, and text editing
 
-[Project home](../README.md) · [简体中文](zh-CN/storage-and-shell.md)
+[Project home](../README.md) | [简体中文](zh-CN/storage-and-shell.md)
 
 ## Disk numbers and mount paths
 

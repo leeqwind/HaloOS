@@ -1,6 +1,6 @@
 # 命令行、持久化存储与文本编辑
 
-[项目首页](../../README.zh-CN.md) · [English](../storage-and-shell.md)
+[项目首页](../../README.zh-CN.md) | [English](../storage-and-shell.md)
 
 ## 磁盘编号与挂载路径
 

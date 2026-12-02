@@ -1,6 +1,6 @@
 # 模型配置与对话
 
-[项目首页](../../README.zh-CN.md) · [English](../chat.md)
+[项目首页](../../README.zh-CN.md) | [English](../chat.md)
 
 ## 连接模型服务
 

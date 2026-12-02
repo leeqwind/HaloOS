@@ -1,6 +1,6 @@
 # HaloOS 文档索引
 
-[项目首页](../../README.zh-CN.md) · [English](../README.md)
+[项目首页](../../README.zh-CN.md) | [English](../README.md)
 
 ## 第一次运行 HaloOS
 
@@ -19,4 +19,4 @@
 
 ## 开发 HaloOS
 
-从系统架构了解哪段代码拥有要修改的行为，再按工作类型选择入口。新增磁盘工具可以只构建一个 HPX。修改引导、内核或随镜像分发的工具时，需要重新构建 ISO 并验证受影响的路径。[系统架构](architecture.md) · [开发 HPX 工具](hpx-sdk.md) · [构建与验证](build-and-test.md)
+从系统架构了解哪段代码拥有要修改的行为，再按工作类型选择入口。新增磁盘工具可以只构建一个 HPX。修改引导、内核或随镜像分发的工具时，需要重新构建 ISO 并验证受影响的路径。[系统架构](architecture.md)、[开发 HPX 工具](hpx-sdk.md)、[构建与验证](build-and-test.md)

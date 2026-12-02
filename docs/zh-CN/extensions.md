@@ -1,6 +1,6 @@
 # 技能与模型工具
 
-[文档索引](README.md) · [English](../extensions.md)
+[文档索引](README.md) | [English](../extensions.md)
 
 技能为当前会话提供可复用的模型指令。模型工具允许模型请求执行本地操作，并用执行结果作答。列表按来源区分随 ISO 交付的内置能力和保存在主数据盘上的自定义能力。
 
@@ -74,4 +74,4 @@ description=按准确的团队名称查询联系人。
 
 使用支持工具调用的端点和模型。Responses 和 Chat Completions 每个用户轮次都支持一次本地调用。HaloOS 收到完整调用后，会核对函数名和参数，再用同一调用 ID 回传结果。回传请求遇到网络故障时，系统重发已有结果。最终回答进入对话历史。
 
-[HPX SDK](hpx-sdk.md) · [函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)
+[HPX SDK](hpx-sdk.md)、[函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)

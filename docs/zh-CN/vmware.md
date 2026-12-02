@@ -1,6 +1,6 @@
 # 在 VMware Workstation 17 中运行 HaloOS
 
-[项目首页](../../README.zh-CN.md) · [English](../vmware.md)
+[项目首页](../../README.zh-CN.md) | [English](../vmware.md)
 
 ## 准备虚拟硬件
 

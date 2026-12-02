@@ -1,6 +1,6 @@
 # Building, verifying the image, and testing the guest
 
-[Project home](../README.md) · [简体中文](zh-CN/build-and-test.md)
+[Project home](../README.md) | [简体中文](zh-CN/build-and-test.md)
 
 ## Host prerequisites
 
@@ -25,7 +25,7 @@ The first build downloads FatFs R0.16, lwIP 2.2.1, Mbed TLS 3.6.8, and pinned GN
 
 The build prints the versioned image's byte count and SHA-256. If Workstation has locked the previous fixed filename, the build reports that it could not update that path. Mount the versioned file directly in that case. `verify_iso.py` reads the disc back and checks the 32 MiB size limit, both El Torito boot entries, BIOS load extents and kernel, EFI FAT16/PE structures, and disc version. It also reports whether the two ISO files match.
 
-The repository's `VERSION` file supplies the single version number in `MAJOR.MINOR.PATCH` form. The kernel version string and image filename derive from it. For a release, increment the patch component for fixes and the minor component for compatible features. Raise the major version only with explicit approval, including for incompatible changes. Documentation, tests, and internal refactors alone normally keep the current version. Reset lower components when incrementing a higher one. Run `version` in the guest to confirm both release and firmware. [Project rules](../AGENTS.md) · [Version source](../VERSION) · [Image verifier](../tools/verify_iso.py)
+The repository's `VERSION` file supplies the single version number in `MAJOR.MINOR.PATCH` form. The kernel version string and image filename derive from it. For a release, increment the patch component for fixes and the minor component for compatible features. Raise the major version only with explicit approval, including for incompatible changes. Documentation, tests, and internal refactors alone normally keep the current version. Reset lower components when incrementing a higher one. Run `version` in the guest to confirm both release and firmware. [Project rules](../AGENTS.md), [Version source](../VERSION), [Image verifier](../tools/verify_iso.py)
 
 ## Run the host tests
 

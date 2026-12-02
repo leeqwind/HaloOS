@@ -1,6 +1,6 @@
 # Model configuration and conversations
 
-[Project home](../README.md) · [简体中文](zh-CN/chat.md)
+[Project home](../README.md) | [简体中文](zh-CN/chat.md)
 
 ## Connect a model service
 

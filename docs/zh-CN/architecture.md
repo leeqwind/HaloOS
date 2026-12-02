@@ -1,10 +1,10 @@
 # 系统架构
 
-[项目首页](../../README.zh-CN.md) · [English](../architecture.md)
+[项目首页](../../README.zh-CN.md) | [English](../architecture.md)
 
 ## 从固件到内核
 
-同一张 El Torito 光盘包含两个引导入口。UEFI 加载 FAT16 引导映像中的 `EFI/BOOT/BOOTX64.EFI`。启动代码获取 GOP 线性帧缓冲、内存映射和供内核使用的内存，取得有效的内存映射键后调用 `ExitBootServices`。传统 BIOS 路径使用 E820 查询内存，通过 VBE 配置 1024×768、32 位色显示，读取光盘上的内核，建立分页并进入长模式。两条路径最终进入同一套平台初始化代码。[UEFI 入口](../../kernel/boot.c) · [BIOS 加载器](../../kernel/bios.asm) · [平台初始化](../../kernel/platform.c)
+同一张 El Torito 光盘包含两个引导入口。UEFI 加载 FAT16 引导映像中的 `EFI/BOOT/BOOTX64.EFI`。启动代码获取 GOP 线性帧缓冲、内存映射和供内核使用的内存，取得有效的内存映射键后调用 `ExitBootServices`。传统 BIOS 路径使用 E820 查询内存，通过 VBE 配置 1024×768、32 位色显示，读取光盘上的内核，建立分页并进入长模式。两条路径最终进入同一套平台初始化代码。[UEFI 入口](../../kernel/boot.c)、[BIOS 加载器](../../kernel/bios.asm)、[平台初始化](../../kernel/platform.c)
 
 内核接管页表、中断描述符表和定时器，初始化键盘与进程系统，并绘制首帧。主循环在单个 vCPU 上处理电源事件、按键、网络、模型请求、存储工作线程和用户任务。UI 按状态变更重绘，并比较像素行，只向显示缓冲区提交变化的区段。这使在 CLI 中输入一个字符时，已有输出可以留在原处。[绘制实现](../../kernel/ui.c)
 
@@ -20,7 +20,7 @@ flowchart LR
     R -->|流式文本增量| S
 ~~~
 
-GUI 与 `chat.hpx` 共用会话历史、固定信息、摘要和生成状态。提交时先检查上下文预算，必要时通过同一模型后端发起摘要请求。远程客户端按配置生成 Responses 或 Chat Completions 请求，HTTPS 路径使用 Mbed TLS。接收侧处理 HTTP 正文及 SSE 事件，把文本增量送回会话层。GUI 按帧显示，来自 CLI 的请求也会把输出写入命令行记录。推理和权重位于所连接的服务端。[会话](../../kernel/session.c) · [上下文](../../kernel/context.c) · [模型客户端](../../kernel/remote.c) · [HTTP 与 SSE](../../kernel/wire.c)
+GUI 与 `chat.hpx` 共用会话历史、固定信息、摘要和生成状态。提交时先检查上下文预算，必要时通过同一模型后端发起摘要请求。远程客户端按配置生成 Responses 或 Chat Completions 请求，HTTPS 路径使用 Mbed TLS。接收侧处理 HTTP 正文及 SSE 事件，把文本增量送回会话层。GUI 按帧显示，来自 CLI 的请求也会把输出写入命令行记录。推理和权重位于所连接的服务端。[会话](../../kernel/session.c)、[上下文](../../kernel/context.c)、[模型客户端](../../kernel/remote.c)、[HTTP 与 SSE](../../kernel/wire.c)
 
 ## 进程与地址空间
 
@@ -33,10 +33,10 @@ Shell 是常驻 Ring 3 进程，独立的 HPX 程序负责编辑、文件操作�
 | 用户物理页池 | 共 8 MiB，加载程序段和栈时分配 |
 | 打开句柄 | 每进程最多 12 个文件或目录句柄 |
 
-内核页仅限特权态访问。代码页可执行且只读，可写数据页和栈禁用执行。HPX 通过 `int 80h` 请求服务，内核在复制参数前检查用户地址范围及访问权限。Shell 按实际加载的只读工具映像授予特定的磁盘、电源、网络或模型操作权限。[地址空间与加载器](../../kernel/address.c) · [调度与回收](../../kernel/process.c) · [工具系统调用](../../kernel/tool_service.c)
+内核页仅限特权态访问。代码页可执行且只读，可写数据页和栈禁用执行。HPX 通过 `int 80h` 请求服务，内核在复制参数前检查用户地址范围及访问权限。Shell 按实际加载的只读工具映像授予特定的磁盘、电源、网络或模型操作权限。[地址空间与加载器](../../kernel/address.c)、[调度与回收](../../kernel/process.c)、[工具系统调用](../../kernel/tool_service.c)
 
 ## 存储、终端与电源
 
-文件调用共享一套路径与句柄接口。`/sys/bin` 从镜像中的程序字节提供只读文件，`/data` 等挂载点经 FatFs 访问 MBR/FAT32 卷，再由 AHCI 或 IDE 驱动访问虚拟设备。存储工作线程在长操作期间可以交还控制权。文件关闭、定期写回及正常关机共同负责刷盘。`edit.hpx` 在自己的地址空间管理正文和撤销状态，通过终端接口交付行号、画面和光标，通过文件服务检测保存冲突。[文件接口](../../kernel/files.c) · [卷管理](../../kernel/volume.c) · [编辑器](../../user/edit.c)
+文件调用共享一套路径与句柄接口。`/sys/bin` 从镜像中的程序字节提供只读文件，`/data` 等挂载点经 FatFs 访问 MBR/FAT32 卷，再由 AHCI 或 IDE 驱动访问虚拟设备。存储工作线程在长操作期间可以交还控制权。文件关闭、定期写回及正常关机共同负责刷盘。`edit.hpx` 在自己的地址空间管理正文和撤销状态，通过终端接口交付行号、画面和光标，通过文件服务检测保存冲突。[文件接口](../../kernel/files.c)、[卷管理](../../kernel/volume.c)、[编辑器](../../user/edit.c)
 
 关机命令与硬件电源按钮进入同一收尾流程。UEFI 使用运行时的 `ResetSystem`。传统 BIOS 路径通过键盘控制器重启，关机依赖 ACPI 表中可识别的 S5 参数。固件交接、设备驱动和特权切换可以分别在宿主测试与实际来宾中验证。[构建与验证](build-and-test.md)

@@ -1,6 +1,6 @@
 # HaloOS documentation
 
-[Project home](../README.md) · [简体中文](zh-CN/README.md)
+[Project home](../README.md) | [简体中文](zh-CN/README.md)
 
 ## Run HaloOS for the first time
 
@@ -19,4 +19,4 @@
 
 ## Develop HaloOS
 
-Start with the architecture to find the code that owns the behavior you want to change. A new disk-installed tool can be built as a single HPX. Changes to boot code, the kernel, or tools shipped in the image require an ISO build and verification of the affected path. [System architecture](architecture.md) · [Developing HPX tools](hpx-sdk.md) · [Building and testing](build-and-test.md)
+Start with the architecture to find the code that owns the behavior you want to change. A new disk-installed tool can be built as a single HPX. Changes to boot code, the kernel, or tools shipped in the image require an ISO build and verification of the affected path. [System architecture](architecture.md), [Developing HPX tools](hpx-sdk.md), [Building and testing](build-and-test.md)

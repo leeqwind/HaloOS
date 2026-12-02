@@ -1,6 +1,6 @@
 # Running HaloOS in VMware Workstation 17
 
-[Project home](../README.md) · [简体中文](zh-CN/vmware.md)
+[Project home](../README.md) | [简体中文](zh-CN/vmware.md)
 
 ## Configure the virtual hardware
 

@@ -1,6 +1,6 @@
 # 网络配置与连接诊断
 
-[项目首页](../../README.zh-CN.md) · [English](../networking.md)
+[项目首页](../../README.zh-CN.md) | [English](../networking.md)
 
 ## 先确认模型服务在哪里
 

@@ -1,6 +1,6 @@
 # Skills and model tools
 
-[Documentation](README.md) · [简体中文](zh-CN/extensions.md)
+[Documentation](README.md) | [简体中文](zh-CN/extensions.md)
 
 Skills give the model reusable instructions for the current conversation. Model tools let it request a local operation and use the result in its answer. The catalogs separate built-in capabilities shipped in the ISO from custom capabilities stored on the primary data disk.
 
@@ -74,4 +74,4 @@ Run `/tool custom team` and ask the model to look up a team. The selected tool's
 
 Use a tool-capable endpoint and model. HaloOS handles one local tool call per user turn through either Responses or Chat Completions. It waits for a complete call, checks the function name and arguments against the enabled tool, then sends the result using the same call ID. If that request is retried, HaloOS resends the existing result. The final reply enters conversation history.
 
-[HPX SDK](hpx-sdk.md) · [Function-calling protocol](https://developers.openai.com/api/docs/guides/function-calling)
+[HPX SDK](hpx-sdk.md), [Function-calling protocol](https://developers.openai.com/api/docs/guides/function-calling)

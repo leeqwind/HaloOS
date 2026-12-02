@@ -1,6 +1,6 @@
 # HaloOS
 
-**English** · [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md)
 
 HaloOS is an x86_64 operating system built for conversations with large language models. It boots from a single ISO into a graphical chat interface with a Pinyin input method. Press **F1** to continue the same conversation in the shell, inspect the network, or edit files on a virtual disk. HaloOS provides the kernel, drivers, user-space shell, and HTTPS client. A model service on your host, LAN, or cloud runs inference.
 
