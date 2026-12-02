@@ -1,5 +1,6 @@
 // Programmed-I/O boundary for a native e1000 descriptor-ring test.
 #include "halo.h"
+#include "dns_answers.h"
 #include "netdiag.h"
 #include "console.h"
 #include <windows.h>
@@ -102,4 +103,23 @@ API unsigned nic_lines(void) {
 }
 API const char *nic_line(unsigned i) {
     return console_lines[i % CONSOLE_LINES];
+}
+API const char *nic_dns_answers(const char *host, const char *primary) {
+    static char result[DNS_ANSWER_LIMIT * IP6ADDR_STRLEN_MAX];
+    ip_addr_t first, answers[DNS_ANSWER_LIMIT];
+    result[0] = 0;
+    if (ipaddr_aton(primary, &first)) {
+        unsigned count = dns_cached_answers(host, &first, answers);
+        for (unsigned i = 0; i < count; i++) {
+            if (i)
+                append(result, sizeof result, " ");
+            append(result, sizeof result, ipaddr_ntoa(&answers[i]));
+        }
+    }
+    return result;
+}
+API void nic_forget_dns(const char *host, const char *primary) {
+    ip_addr_t first;
+    if (ipaddr_aton(primary, &first))
+        dns_forget_answer(host, &first);
 }

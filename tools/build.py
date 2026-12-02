@@ -18,6 +18,7 @@ import zipfile
 from pathlib import Path
 
 from image import bios_loader, iso
+from lwip_dns import keep_dns_answers
 from native_apps import seed_assets
 from version import read_version
 
@@ -224,6 +225,9 @@ def main():
     os.chdir(ROOT)
     version = read_version()
     dependencies()
+    dns_source = LW / "src/core/dns.c"
+    generated_dns = BUILD / "generated/lwip_dns.c"
+    save(generated_dns, keep_dns_answers(dns_source.read_text(encoding="utf-8")).encode("utf-8"))
     save(
         BUILD / "generated/halo_version.h",
         f'#pragma once\n#define HALO_VERSION "{version}"\n#define HALO_RELEASE "HaloOS " HALO_VERSION\n'.encode(
@@ -281,6 +285,8 @@ def main():
     for src in sources:
         group = "tls" if TLS in src.parents else "lwip" if LW in src.parents else "halo"
         obj = BUILD / "obj" / (group + "_" + src.stem + ".obj")
+        if src == dns_source:
+            src = generated_dns
         objects.append(obj)
         if not obj.exists() or obj.stat().st_mtime < max(
             src.stat().st_mtime, epoch, Path(__file__).stat().st_mtime

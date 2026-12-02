@@ -1,5 +1,6 @@
 // Native component harness. The TCP byte queues stand in for e1000/lwIP.
 // Requests, history, HTTP, TLS, SSE, input and rendering use the kernel objects.
+#include "dns_answers.h"
 #include "session.h"
 #include "settings.h"
 #include "console.h"
@@ -29,6 +30,7 @@ static struct netif network;
 struct netif *netif_default = &network;
 static struct tcp_pcb connection;
 static bool dns_failure, tcp_pending;
+static unsigned dns_scenario, dns_refreshes;
 static u8 outgoing[131072];
 static size_t count;
 static __declspec(align(16)) u8 heap[16 * 1024 * 1024];
@@ -79,7 +81,9 @@ err_t tcp_connect(struct tcp_pcb *p, const ip_addr_t *ip, u16_t port, tcp_connec
     if (IP_GET_TYPE(&p->local_ip) != IP_GET_TYPE(ip))
         return ERR_RTE;
     (void)port;
-    if (tcp_pending)
+    ip_addr_t unreachable;
+    IP_ADDR4(&unreachable, 192, 0, 2, 1);
+    if (tcp_pending || (dns_scenario && ip_addr_eq(ip, &unreachable)))
         return ERR_OK;
     return fn(NULL, p, ERR_OK);
 }
@@ -103,8 +107,27 @@ err_t dns_gethostbyname_addrtype(const char *name, ip_addr_t *ip, dns_found_call
     (void)arg;
     if (dns_failure)
         return ERR_VAL;
+    if (dns_scenario && type != LWIP_DNS_ADDRTYPE_IPV6) {
+        IP_ADDR4(ip, 192, 0, 2, dns_scenario == 2 && dns_refreshes ? 2 : 1);
+        return ERR_OK;
+    }
     ip_addr_set_loopback(type == LWIP_DNS_ADDRTYPE_IPV6, ip);
     return ERR_OK;
+}
+unsigned dns_cached_answers(const char *name, const ip_addr_t *primary,
+                            ip_addr_t answers[DNS_ANSWER_LIMIT]) {
+    (void)name;
+    answers[0] = *primary;
+    if (dns_scenario == 1) {
+        IP_ADDR4(&answers[1], 192, 0, 2, 2);
+        return 2;
+    }
+    return 1;
+}
+void dns_forget_answer(const char *name, const ip_addr_t *primary) {
+    (void)name;
+    (void)primary;
+    dns_refreshes++;
 }
 u16_t pbuf_copy_partial(const struct pbuf *p, void *dst, u16_t n, u16_t off) {
     memcpy(dst, (char *)p->payload + off, n);
@@ -165,6 +188,10 @@ API void host_link(int up) {
 }
 API void host_dns_failure(int fail) {
     dns_failure = fail != 0;
+}
+API void host_dns_scenario(unsigned scenario) {
+    dns_scenario = scenario;
+    dns_refreshes = 0;
 }
 API void host_tcp_pending(int pending) {
     tcp_pending = pending != 0;

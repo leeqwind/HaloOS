@@ -1,3 +1,4 @@
+#include "dns_answers.h"
 #include "wire.h"
 #include "netaddr.h"
 #include <intrin.h>
@@ -23,9 +24,15 @@ static bool eof;
 static char failure[160], peer[64];
 static uintptr_t generation;
 static u64 activity;
-enum { MAX_RETRIES = 5, TICKS_PER_SECOND = 100 };
+enum { MAX_RETRIES = 5, TICKS_PER_SECOND = 100, DNS_CONNECT_TIMEOUT = 8 * TICKS_PER_SECOND };
 static unsigned retries;
 static u64 retry_at;
+static ip_addr_t primary, peer_address, tried[MAX_RETRIES + 1];
+static unsigned tried_count;
+static bool numeric_endpoint, have_peer, more_peers;
+static char working_host[sizeof url.host];
+static unsigned working_port;
+static ip_addr_t working_address;
 static const char *phase(void) {
     switch (stage) {
     case RESOLVE:
@@ -124,6 +131,7 @@ static void close_attempt(void) {
     head = tail = sent = 0;
     eof = false;
     failure[0] = peer[0] = 0;
+    have_peer = more_peers = false;
     stage = IDLE;
 }
 static void finish(ReplyResult result, const char *why) {
@@ -140,6 +148,11 @@ static void finish(ReplyResult result, const char *why) {
 }
 static void connection_failed(const char *why) {
     char message[320] = "";
+    if (stage == CONNECT && have_peer && !numeric_endpoint && network_ready(netif_default)) {
+        tried[tried_count++] = peer_address;
+        if (!more_peers)
+            dns_forget_answer(url.host, &primary);
+    }
     reply_restart();
     if (retries == MAX_RETRIES) {
         strcpy(message, "连接失败，已自动重试 ");
@@ -244,9 +257,45 @@ static err_t connected(void *arg, struct tcp_pcb *p, err_t err) {
         record_failure(network_error(err));
         return ERR_OK;
     }
+    if (!numeric_endpoint) {
+        strcpy(working_host, url.host);
+        working_port = url.port;
+        working_address = peer_address;
+    }
     activity = ticks;
     stage = url.tls ? TLS_START : SENDING;
     return ERR_OK;
+}
+static bool already_tried(const ip_addr_t *address) {
+    for (unsigned i = 0; i < tried_count; i++)
+        if (ip_addr_eq(&tried[i], address))
+            return true;
+    return false;
+}
+static void select_peer(const ip_addr_t *ip) {
+    primary = *ip;
+    if (numeric_endpoint) {
+        peer_address = *ip;
+        return;
+    }
+    ip_addr_t answers[DNS_ANSWER_LIMIT];
+    unsigned count = dns_cached_answers(url.host, ip, answers);
+    unsigned chosen = count, available = 0;
+    bool prefer = working_port == url.port && !strcmp(working_host, url.host);
+    for (unsigned i = 0; i < count; i++) {
+        if (already_tried(&answers[i]))
+            continue;
+        available++;
+        if (chosen == count || (prefer && ip_addr_eq(&answers[i], &working_address)))
+            chosen = i;
+    }
+    if (!available) {
+        tried_count = 0;
+        available = count;
+        chosen = 0;
+    }
+    peer_address = answers[chosen];
+    more_peers = available > 1;
 }
 static void resolved(const char *name, const ip_addr_t *ip, void *arg) {
     (void)name;
@@ -256,6 +305,8 @@ static void resolved(const char *name, const ip_addr_t *ip, void *arg) {
         record_failure("no address returned");
         return;
     }
+    select_peer(ip);
+    ip = &peer_address;
     stage = CONNECT;
     bool v6 = IP_IS_V6(ip);
     char address[IP6ADDR_STRLEN_MAX];
@@ -275,6 +326,7 @@ static void resolved(const char *name, const ip_addr_t *ip, void *arg) {
         record_failure(network_error(ERR_MEM));
         return;
     }
+    have_peer = true;
     tcp_err(socket, error_cb);
     tcp_recv(socket, receive_cb);
     activity = ticks;
@@ -350,6 +402,8 @@ static bool remote_begin(void) {
         status("Set model <name> in the command line");
         return false;
     }
+    ip4_addr_t address;
+    numeric_endpoint = strchr(url.host, ':') != NULL || ip4addr_aton(url.host, &address);
     char *body = make_request();
     if (!body) {
         status("Request exceeds memory budget");
@@ -380,7 +434,7 @@ static bool remote_begin(void) {
     append(request, cap, body);
     heap_free(body);
     total = strlen(request);
-    retries = 0;
+    retries = tried_count = 0;
     start_attempt();
     return true;
 }
@@ -406,7 +460,8 @@ static void remote_poll(void) {
         connection_failed(failure);
         return;
     }
-    if (ticks - activity > 12000) {
+    unsigned timeout = stage == CONNECT && !numeric_endpoint ? DNS_CONNECT_TIMEOUT : 12000;
+    if (ticks - activity > timeout) {
         record_failure("timed out");
         connection_failed(failure);
         return;

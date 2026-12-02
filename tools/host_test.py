@@ -390,6 +390,18 @@ def test_retries(h):
     assert take(h).startswith(b"\x16")
     h.host_key(27)
     assert not h.host_busy()
+    h.host_command(b"config endpoint http://refresh.fixture.local/v1")
+    h.host_dns_scenario(2)
+    send(h, "chat refresh DNS")
+    assert b"192.0.2.1:80" in h.host_status()
+    h.host_advance(801)
+    assert b"TCP connect: timed out" in h.host_status() and not take(h)
+    h.host_advance(100)
+    assert take(h).startswith(b"POST ")  # Stub supplies another address only after eviction.
+    inject(h, response("chat"))
+    h.host_poll()
+    assert h.host_status() == b"Ready"
+    h.host_dns_scenario(0)
     print("PASS: offline send, partial-stream rollback in both protocols, shell output preservation, "
           "five timed replays, manual retry in place and cancellation during backoff.")
 
@@ -560,7 +572,19 @@ def run():
         ctx.load_cert_chain(certfile, keyfile)
         h.host_command(("config endpoint https://" + hostname + "/v1").encode())
         h.host_command(b"config key fixture-token")
+        test_failover = valid and hostname == "fixture.local"
+        if test_failover:
+            h.host_dns_scenario(1)
+            sni = []
+            ctx.set_servername_callback(lambda _socket, name, _ctx: sni.append(name))
         send(h, "chat TLS")
+        if test_failover:
+            assert b"192.0.2.1:443" in h.host_status()
+            h.host_advance(800)
+            assert not take(h) and b"Connecting" in h.host_status()
+            h.host_poll()
+            assert b"1/5" in h.host_status() and b"TCP connect: timed out" in h.host_status()
+            h.host_advance(100)
         incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
         server = ctx.wrap_bio(incoming, outgoing, server_side=True)
         done = False
@@ -602,6 +626,14 @@ def run():
             assert (
                 h.host_status() == b"Ready" and h.host_text().decode() == "你好，Halo！"
             ), h.host_status()
+            if test_failover:
+                assert sni == ["fixture.local"]
+                send(h, "chat prefer working address")
+                assert b"192.0.2.2:443" in h.host_status()
+                h.host_poll()
+                assert take(h).startswith(b"\x16")
+                h.host_key(27)
+                h.host_dns_scenario(0)
         else:
             assert b"certificate" in h.host_status(), h.host_status()
         if after_trust_init is None:

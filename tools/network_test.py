@@ -20,7 +20,7 @@ def test_network():
             "/nologo",
             "/MT",
             "/std:c11",
-            *["/I" + str(i) for i in [build.ROOT / "include", *inc]],
+            *["/I" + str(i) for i in [build.ROOT / "include", build.LW / "src/include", *inc]],
             "/Fo" + str(t / "network.obj"),
             build.ROOT / "tests/network.c",
         ]
@@ -62,6 +62,7 @@ def test_network():
     )
     nic = C.CDLL(str(dll))
     nic.nic_address.restype = C.c_char_p
+    nic.nic_dns_answers.restype = C.c_char_p
     assert nic.nic_setup()
 
     def frames():
@@ -205,8 +206,17 @@ def test_network():
     query = find(53)
     dns = query[42:]
     assert b"\x06router\x04test\0" in dns.lower()
-    answer = dns[:2] + bytes.fromhex("81800001000100000000") + dns[12:]
-    answer += bytes.fromhex("c00c000100010000003c0004") + router
+    answer = dns[:2] + bytes.fromhex("81800001000600000000") + dns[12:]
+    alias = b"\x05alias\x04test\0"
+    answer += b"\xc0\x0c" + struct.pack("!HHIH", 5, 1, 60, len(alias))
+    alias_pointer = struct.pack("!H", 0xC000 | len(answer))
+    answer += alias
+    rr = bytes.fromhex("000100010000003c0004")
+    answer += alias_pointer + rr + router
+    answer += alias.upper() + rr + bytes([192, 0, 2, 2])
+    answer += b"\x05other\x04test\0" + rr + bytes([192, 0, 2, 3])
+    answer += alias_pointer + rr + router
+    answer += b"\xc0"  # An incomplete trailing record must leave the valid addresses usable.
     inbound(
         17,
         struct.pack(
@@ -214,6 +224,8 @@ def test_network():
         )
         + answer,
     )
+    saved = nic.nic_dns_answers(b"router.test", b"192.0.2.1")
+    assert saved == b"192.0.2.1 192.0.2.2", saved
     echo = next(f for f in frames() if f[23] == 1 and f[34] == 8)
     assert echo[:6] == peer and echo[30:34] == router and checksum(echo[34:]) == 0
     reply = bytearray(echo[34:])
@@ -237,6 +249,13 @@ def test_network():
         b"min/avg/max = 30/30/30 ms",
     ):
         assert field in result, result
+    nic.nic_forget_dns(b"router.test", b"192.0.2.99")
+    assert nic.nic_dns_answers(b"router.test", b"192.0.2.1") == b"192.0.2.1 192.0.2.2"
+    nic.nic_forget_dns(b"router.test", b"192.0.2.1")
+    assert nic.nic_dns_answers(b"router.test", b"192.0.2.1") == b"192.0.2.1"
+    nic.nic_ping(b"-c 1 router.test")
+    assert b"\x06router\x04test\0" in find(53)[42:].lower()
+    nic.nic_ping(b"stop")
     mark = nic.nic_lines()
     nic.nic_ping(b"-c 1 127.0.0.1")
     for _ in range(4):
@@ -345,8 +364,10 @@ def ipv6_checks(nic, frames, output, checksum, mac, peer):
     assert dst == router
     query = udp[8:]
     assert b"\x05model\x04test\0" in query.lower() and query[-4:] == b"\0\x1c\0\x01"
-    answer = query[:2] + bytes.fromhex("81800001000100000000") + query[12:]
-    answer += bytes.fromhex("c00c001c00010000003c0010") + remote
+    answer = query[:2] + bytes.fromhex("81800001000200000000") + query[12:]
+    rr = bytes.fromhex("c00c001c00010000003c0010")
+    alternate = IPv6Address("2001:db8:2::43")
+    answer += rr + remote + rr + alternate.packed
     incoming(
         router,
         src,
@@ -354,6 +375,8 @@ def ipv6_checks(nic, frames, output, checksum, mac, peer):
         struct.pack("!HHHH", 53, int.from_bytes(udp[:2], "big"), 8 + len(answer), 0)
         + answer,
     )
+    saved = nic.nic_dns_answers(b"model.test", str(IPv6Address(remote)).encode())
+    assert list(map(IPv6Address, saved.decode().split())) == [IPv6Address(remote), alternate]
     src, dst, request = outgoing(58, lambda b: b[0] == 128)
     assert src == local and dst == remote
     reply = b"\x81\0\0\0" + request[4:]
