@@ -39,7 +39,8 @@ For a private certificate authority, place its **public PEM certificate** at `co
 | --- | --- |
 | `NIC not found: choose VMware e1000` | Check `ethernet0.virtualDev` in the active `.vmx` file and enable **Connect at power on** for the adapter. |
 | `Ethernet disconnected` or a persistent DHCP wait | Inspect link state in `ifconfig`, the VMware network mode, and DHCP on that network. A valid IPv6 address can be tested independently. |
-| An IP address works but a name fails to resolve | Inspect DNS in `ifconfig` and test AAAA resolution with `ping -6`. The guest's configured resolver must be able to resolve the service name. |
+| `DNS lookup` fails | Inspect DNS in `ifconfig` and run `ping -c 1 HOST`. A `PING` line with an IP address confirms resolution even if the ICMP request times out. Use `ping -6` to test AAAA resolution. |
+| `TCP connect` fails | Check the displayed IP address and port. A hostname can resolve to several addresses with different reachability. |
 | `ping` succeeds but chat cannot connect | ICMP confirms the network path to the host. Check the listening interface, TCP port, host firewall, and endpoint URL. |
 | TLS handshake or certificate validation fails | Check the hostname, certificate chain, guest clock, CA, and enabled server-side TLS suites. |
 | The service returns HTTP 401 or a model error | Inspect the endpoint, protocol, model ID, and key status with `config`. Set a new key after changing host, port, or URL scheme. |

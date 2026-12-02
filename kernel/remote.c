@@ -19,12 +19,76 @@ static Url url;
 static u8 rx[65536];
 static size_t head, tail, sent, total;
 static char *request;
-static bool eof, net_error;
+static bool eof;
+static char failure[160], peer[64];
 static uintptr_t generation;
 static u64 activity;
 enum { MAX_RETRIES = 5, TICKS_PER_SECOND = 100 };
 static unsigned retries;
 static u64 retry_at;
+static const char *phase(void) {
+    switch (stage) {
+    case RESOLVE:
+        return "DNS lookup";
+    case CONNECT:
+        return "TCP connect";
+    case TLS_START:
+    case HANDSHAKE:
+        return "TLS handshake";
+    case SENDING:
+        return "Request write";
+    case READING:
+        return "Response stream";
+    default:
+        return "Network";
+    }
+}
+static void record_failure(const char *reason) {
+    if (*failure)
+        return;
+    strcpy(failure, phase());
+    append(failure, sizeof failure, ": ");
+    append(failure, sizeof failure, reason);
+    if (*peer) {
+        append(failure, sizeof failure, " · ");
+        append(failure, sizeof failure, peer);
+    }
+}
+static const char *network_error(err_t err) {
+    switch (err) {
+    case ERR_RTE:
+        return "no route";
+    case ERR_RST:
+        return "connection reset";
+    case ERR_ABRT:
+        return "connection aborted";
+    case ERR_MEM:
+        return "network buffers unavailable";
+    case ERR_TIMEOUT:
+        return "timed out";
+    case ERR_IF:
+        return "network adapter error";
+    case ERR_CLSD:
+    case ERR_CONN:
+        return "connection closed";
+    default:
+        return "network stack error";
+    }
+}
+static bool check_interface(void) {
+    struct netif *net = netif_default;
+    if (network_ready(net))
+        return true;
+    if (!net)
+        record_failure("no network adapter");
+    else if (!netif_is_link_up(net))
+        record_failure("Ethernet link down");
+    else if (!netif_is_up(net))
+        record_failure("interface down");
+    else
+        record_failure("no usable IP address");
+    return false;
+}
 static int entropy(void *ctx, u8 *out, size_t n) {
     (void)ctx;
     int f[4];
@@ -58,7 +122,8 @@ static void close_attempt(void) {
     mbedtls_ssl_config_free(&conf);
     mbedtls_ctr_drbg_free(&drbg);
     head = tail = sent = 0;
-    eof = net_error = false;
+    eof = false;
+    failure[0] = peer[0] = 0;
     stage = IDLE;
 }
 static void finish(ReplyResult result, const char *why) {
@@ -84,11 +149,8 @@ static void connection_failed(const char *why) {
         finish(REPLY_RETRIES_EXHAUSTED, message);
         return;
     }
-    close_attempt();
     unsigned seconds = 1u << retries;
     retries++;
-    retry_at = ticks + seconds * TICKS_PER_SECOND;
-    stage = RETRY_WAIT;
     strcpy(message, "自动重试 ");
     format_uint(message, sizeof message, retries);
     append(message, sizeof message, "/");
@@ -97,6 +159,9 @@ static void connection_failed(const char *why) {
     format_uint(message, sizeof message, seconds);
     append(message, sizeof message, " 秒后重连 · ");
     append(message, sizeof message, why);
+    close_attempt();
+    retry_at = ticks + seconds * TICKS_PER_SECOND;
+    stage = RETRY_WAIT;
     status(message);
 }
 static void remote_cancel(void) {
@@ -105,7 +170,7 @@ static void remote_cancel(void) {
 }
 static int send_bytes(void *ctx, const u8 *buf, size_t n) {
     (void)ctx;
-    if (!socket || net_error)
+    if (!socket || *failure)
         return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     size_t size = tcp_sndbuf(socket);
     if (size > n)
@@ -118,7 +183,7 @@ static int send_bytes(void *ctx, const u8 *buf, size_t n) {
     if (e == ERR_MEM)
         return MBEDTLS_ERR_SSL_WANT_WRITE;
     if (e != ERR_OK) {
-        net_error = true;
+        record_failure(network_error(e));
         return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     }
     tcp_output(socket);
@@ -128,7 +193,7 @@ static int send_bytes(void *ctx, const u8 *buf, size_t n) {
 static int receive_bytes(void *ctx, u8 *buf, size_t n) {
     (void)ctx;
     if (tail == head) {
-        if (net_error)
+        if (*failure)
             return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
         return eof ? 0 : MBEDTLS_ERR_SSL_WANT_READ;
     }
@@ -152,7 +217,7 @@ static err_t receive_cb(void *arg, struct tcp_pcb *p, struct pbuf *b, err_t err)
     }
     if (err != ERR_OK) {
         pbuf_free(b);
-        net_error = true;
+        record_failure(network_error(err));
         return ERR_OK;
     }
     if (b->tot_len > sizeof rx - (tail - head))
@@ -169,15 +234,14 @@ static err_t receive_cb(void *arg, struct tcp_pcb *p, struct pbuf *b, err_t err)
 }
 static void error_cb(void *arg, err_t err) {
     (void)arg;
-    (void)err;
     socket = NULL;
-    net_error = true;
+    record_failure(network_error(err));
 }
 static err_t connected(void *arg, struct tcp_pcb *p, err_t err) {
     (void)arg;
     (void)p;
     if (err) {
-        net_error = true;
+        record_failure(network_error(err));
         return ERR_OK;
     }
     activity = ticks;
@@ -188,16 +252,35 @@ static void resolved(const char *name, const ip_addr_t *ip, void *arg) {
     (void)name;
     if ((uintptr_t)arg != generation || stage != RESOLVE)
         return;
-    if (!ip || !(socket = tcp_new_ip_type(IP_GET_TYPE(ip)))) {
-        net_error = true;
+    if (!ip) {
+        record_failure("no address returned");
+        return;
+    }
+    stage = CONNECT;
+    bool v6 = IP_IS_V6(ip);
+    char address[IP6ADDR_STRLEN_MAX];
+    char *formatted = v6 ? ip6addr_ntoa_r(ip_2_ip6(ip), address, sizeof address)
+                         : ip4addr_ntoa_r(ip_2_ip4(ip), address, sizeof address);
+    if (formatted) {
+        strcpy(peer, v6 ? "[" : "");
+        append(peer, sizeof peer, address);
+        append(peer, sizeof peer, v6 ? "]:" : ":");
+        format_uint(peer, sizeof peer, url.port);
+    }
+    char message[96] = "Connecting to ";
+    append(message, sizeof message, *peer ? peer : url.host);
+    status(message);
+    socket = tcp_new_ip_type(IP_GET_TYPE(ip));
+    if (!socket) {
+        record_failure(network_error(ERR_MEM));
         return;
     }
     tcp_err(socket, error_cb);
     tcp_recv(socket, receive_cb);
-    stage = CONNECT;
     activity = ticks;
-    if (tcp_connect(socket, ip, (u16)url.port, connected) != ERR_OK)
-        net_error = true;
+    err_t err = tcp_connect(socket, ip, (u16)url.port, connected);
+    if (err != ERR_OK)
+        record_failure(network_error(err));
 }
 static int tls_setup(void) {
     if (!roots_ready) {
@@ -242,17 +325,19 @@ static void start_attempt(void) {
     wire_reset();
     stage = RESOLVE;
     activity = ticks;
-    status("Connecting...");
-    if (!network_ready(netif_default)) {
-        net_error = true;
+    status("Resolving model host...");
+    if (!check_interface())
         return;
-    }
     ip_addr_t ip;
     err_t e = network_lookup(url.host, false, &ip, resolved, (void *)++generation);
-    if (e == ERR_OK)
+    if (e == ERR_OK) {
         resolved(url.host, &ip, (void *)generation);
-    else if (e != ERR_INPROGRESS)
-        net_error = true;
+    } else if (e == ERR_RTE) {
+        stage = CONNECT;
+        record_failure("no route to endpoint");
+    } else if (e != ERR_INPROGRESS) {
+        record_failure(e == ERR_VAL ? "no DNS server configured" : network_error(e));
+    }
 }
 static bool remote_begin(void) {
     if (stage != IDLE)
@@ -303,7 +388,7 @@ static bool would_block(int r) {
     return r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE;
 }
 static bool transport_closed(int r) {
-    return net_error || r == 0 || r == MBEDTLS_ERR_SSL_CONN_EOF ||
+    return *failure || r == 0 || r == MBEDTLS_ERR_SSL_CONN_EOF ||
            r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
 }
 static void remote_poll(void) {
@@ -314,16 +399,16 @@ static void remote_poll(void) {
             return;
         start_attempt();
     }
-    if (!network_ready(netif_default))
-        net_error = true;
+    check_interface();
     // A reset can arrive after a complete SSE event, before the next application poll.
     // Let the reader consume queued bytes before deciding whether a replay is needed.
-    if (net_error && stage != READING) {
-        connection_failed("Network unavailable or connection failed");
+    if (*failure && stage != READING) {
+        connection_failed(failure);
         return;
     }
     if (ticks - activity > 12000) {
-        connection_failed("Request timed out");
+        record_failure("timed out");
+        connection_failed(failure);
         return;
     }
     if (stage == TLS_START) {
@@ -339,7 +424,8 @@ static void remote_poll(void) {
         if (would_block(r))
             return;
         if (r && transport_closed(r)) {
-            connection_failed("Connection closed during TLS handshake");
+            record_failure("connection closed");
+            connection_failed(failure);
             return;
         }
         if (r || mbedtls_ssl_get_verify_result(&ssl)) {
@@ -357,9 +443,10 @@ static void remote_poll(void) {
         if (would_block(r))
             return;
         if (r <= 0) {
-            if (transport_closed(r))
-                connection_failed("Request write interrupted");
-            else
+            if (transport_closed(r)) {
+                record_failure("connection closed");
+                connection_failed(failure);
+            } else
                 finish(REPLY_FAILED, "TLS write failed");
             return;
         }
@@ -377,9 +464,10 @@ static void remote_poll(void) {
             if (would_block(r))
                 return;
             if (r <= 0) {
-                if (transport_closed(r))
-                    connection_failed("Stream interrupted before completion");
-                else
+                if (transport_closed(r)) {
+                    record_failure("interrupted before completion");
+                    connection_failed(failure);
+                } else
                     finish(REPLY_FAILED, "TLS read failed");
                 return;
             }

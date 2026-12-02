@@ -7,7 +7,7 @@ HaloOS is an x86_64 operating system built for conversations with large language
 | Component | Current implementation |
 | --- | --- |
 | Boot environment | VMware Workstation 17, with UEFI and legacy BIOS on the same ISO |
-| Image size | The complete 1.5.0 ISO is 7,327,744 bytes (about 6.99 MiB). Image verification enforces a 32 MiB limit. |
+| Image size | The complete 1.5.1 ISO is 7,329,792 bytes (about 6.99 MiB). Image verification enforces a 32 MiB limit. |
 | Model protocols | Responses and Chat Completions, both with streaming text, cancellation, and shared conversation context |
 | Storage and extensions | Optional IDE or SATA data disks, FAT32 persistence, and independently executable HPX command-line programs |
 

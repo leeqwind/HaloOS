@@ -103,6 +103,7 @@ def harness():
         ],
         *sorted((B / "obj").glob("tls_*.obj")),
         B / "obj/lwip_ip4_addr.obj",
+        B / "obj/lwip_ip6_addr.obj",
         B / "obj/lwip_def.obj",
     ]
     dll = T / "halo_test.dll"
@@ -282,6 +283,7 @@ def test_retries(h):
         send(h, "chat original")
         h.host_poll()
         assert h.host_busy() and b"1/5" in h.host_status() and not take(h)
+        assert b"Ethernet link down" in h.host_status()
         h.host_link(1)
         h.host_advance(100)
         original = take(h)
@@ -322,7 +324,7 @@ def test_retries(h):
         h.host_poll()
         assert take(h) == original
     h.host_advance(12001)
-    assert not h.host_busy() and b"timed out" in h.host_status()
+    assert not h.host_busy() and b"Response stream: timed out" in h.host_status()
     assert b"/retry" in h.host_console(0) and h.host_count() == 4
     h.host_advance(15000)
     assert not take(h)
@@ -351,13 +353,31 @@ def test_retries(h):
     send(h, "chat resolve")
     h.host_poll()
     assert b"1/5" in h.host_status() and not take(h)
+    assert b"DNS lookup: no DNS server configured" in h.host_status()
     h.host_dns_failure(0)
     h.host_advance(100)
     assert take(h).startswith(b"POST ")
     h.host_reset_connection()
     h.host_poll()
     assert b"2/5" in h.host_status()
+    assert b"Response stream: connection reset" in h.host_status()
     h.host_key(27)
+    h.host_tcp_pending(1)
+    send(h, "chat TCP pending")
+    assert b"Connecting to 127.0.0.1:80" in h.host_status()
+    h.host_reset_connection()
+    h.host_poll()
+    assert b"TCP connect: connection reset" in h.host_status()
+    assert b"127.0.0.1:80" in h.host_status()
+    h.host_advance(100)
+    h.host_advance(12001)
+    assert b"TCP connect: timed out" in h.host_status() and not take(h)
+    h.host_key(27)
+    h.host_command(b"config endpoint http://[2001:db8::10]:8080/v1")
+    send(h, "chat IPv6 pending")
+    assert b"[2001:db8::10]:8080" in h.host_status().lower()
+    h.host_key(27)
+    h.host_tcp_pending(0)
     h.host_command(b"config endpoint https://fixture.local/v1")
     send(h, "chat TLS disconnect")
     h.host_poll()
@@ -365,6 +385,7 @@ def test_retries(h):
     h.host_input(None, 0)
     h.host_poll()
     assert b"1/5" in h.host_status()
+    assert b"TLS handshake: connection closed" in h.host_status()
     h.host_advance(100)
     assert take(h).startswith(b"\x16")
     h.host_key(27)

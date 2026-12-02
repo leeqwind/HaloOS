@@ -28,10 +28,14 @@ static u32 pixels[1024 * 768];
 static struct netif network;
 struct netif *netif_default = &network;
 static struct tcp_pcb connection;
-static bool dns_failure;
+static bool dns_failure, tcp_pending;
 static u8 outgoing[131072];
 static size_t count;
 static __declspec(align(16)) u8 heap[16 * 1024 * 1024];
+struct netif *netif_find(const char *name) {
+    (void)name;
+    return NULL;
+}
 const char *network_info(void) {
     return "test TCP transport";
 }
@@ -75,6 +79,8 @@ err_t tcp_connect(struct tcp_pcb *p, const ip_addr_t *ip, u16_t port, tcp_connec
     if (IP_GET_TYPE(&p->local_ip) != IP_GET_TYPE(ip))
         return ERR_RTE;
     (void)port;
+    if (tcp_pending)
+        return ERR_OK;
     return fn(NULL, p, ERR_OK);
 }
 err_t tcp_write(struct tcp_pcb *p, const void *data, u16_t n, u8_t flags) {
@@ -96,7 +102,7 @@ err_t dns_gethostbyname_addrtype(const char *name, ip_addr_t *ip, dns_found_call
     (void)cb;
     (void)arg;
     if (dns_failure)
-        return ERR_RTE;
+        return ERR_VAL;
     ip_addr_set_loopback(type == LWIP_DNS_ADDRTYPE_IPV6, ip);
     return ERR_OK;
 }
@@ -159,6 +165,9 @@ API void host_link(int up) {
 }
 API void host_dns_failure(int fail) {
     dns_failure = fail != 0;
+}
+API void host_tcp_pending(int pending) {
+    tcp_pending = pending != 0;
 }
 API void host_reset_connection(void) {
     if (connection.errf)

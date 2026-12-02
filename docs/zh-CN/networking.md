@@ -39,7 +39,8 @@ IPv6 字面地址在 URL 中需使用方括号，例如 `config endpoint https:/
 | --- | --- |
 | `NIC not found: choose VMware e1000` | 核对所用 `.vmx` 的 `ethernet0.virtualDev`，并确认网卡勾选“启动时连接”。 |
 | `Ethernet disconnected` 或长时间等待 DHCP | 查看 `ifconfig` 中的链路状态、VMware 网络模式及该网络的 DHCP 服务。如果已有可用 IPv6 地址，可独立验证 IPv6 路径。 |
-| IP 地址可达，主机名解析失败 | 在 `ifconfig` 中检查 DNS，用 `ping -6` 测试 AAAA 解析。确保使用的主机名能被来宾配置的 DNS 解析。 |
+| `DNS lookup` 失败 | 用 `ifconfig` 查看 DNS，再运行 `ping -c 1 主机名`。出现带 IP 地址的 `PING` 行即可确认解析成功，后续 ICMP 请求仍可能超时。用 `ping -6` 测试 AAAA 解析。 |
+| `TCP connect` 失败 | 核对状态栏显示的目标 IP 地址和端口。同一个域名可能解析到多个地址，各地址的连通性可以不同。 |
 | `ping` 成功，对话仍连不上 | ICMP 回应只验证到主机的网络路径。检查服务监听地址、TCP 端口、主机防火墙及端点 URL。 |
 | TLS 握手或证书校验失败 | 核对主机名、证书链、来宾时钟、CA 和服务端启用的 TLS 套件。 |
 | 服务返回 HTTP 401 或模型错误 | 用 `config` 检查端点、协议、模型 ID 和密钥状态。切换主机、端口或 URL 协议后需要重新设置密钥。 |
