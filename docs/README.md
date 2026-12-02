@@ -19,4 +19,6 @@
 
 ## Develop HaloOS
 
+- [Long-term memory design](long-term-memory.md) covers proposed behavior, persistence, and acceptance criteria.
+
 Start with the architecture to find the code that owns the behavior you want to change. A new disk-installed tool can be built as a single HPX. Changes to boot code, the kernel, or tools shipped in the image require an ISO build and verification of the affected path. [System architecture](architecture.md), [Developing HPX tools](hpx-sdk.md), [Building and testing](build-and-test.md)
