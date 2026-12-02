@@ -46,6 +46,7 @@ def compile_fixture():
             "volume",
             "files",
             "jobs",
+            "agent_commands",
             "replace",
             "tool_service",
             "command_display",

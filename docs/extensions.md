@@ -12,11 +12,28 @@ Use these commands in the chat interface or the shell. F2 switches to English fo
 | --- | --- |
 | `/skills`, `/tools` | Show built-in and custom entries and the active selection. |
 | `/skill builtin explain` | Use the built-in explanation skill. `summarize` is also available. |
+| `/skill builtin commands` | Give the model the command reference for all built-in CLI and chat commands. |
 | `/tool builtin text_info` | Allow the model to count Unicode code points and UTF-8 bytes. `halo_version` returns the guest release. |
+| `/tool builtin halo_command` | Allow the model to run supported built-in commands and look up command syntax. |
 | `/skill custom NAME`, `/tool custom NAME` | Load the named custom entry from `/data/HaloOS`. |
 | `/skill off`, `/tool off` | Disable the selected skill or model tool. |
 
 The conversation can have one active skill and one active tool. Both start disabled and reset when you run `/new` or reboot. The definitions on the data disk persist. Select an entry again to load changes from its files.
+
+## Use HaloOS commands in chat
+
+Run `/skill builtin commands` and `/tool builtin halo_command`, then ask the model to do something such as “Show the free memory” or “List the files in /sys/bin.” The skill supplies the command reference even when the selected tool is disabled. The tool also accepts `help` and `help COMMAND`, including queries such as `help /retry`, for the current syntax.
+
+The tool accepts one command string in `input`. Double-quote paths containing spaces. Relative paths start from the shell's working directory at the time of invocation. The callable commands are:
+
+| Purpose | Syntax |
+| --- | --- |
+| System status | `version`, `mem`, `net`, `power`, `ps`, `pwd` |
+| Network and storage diagnostics | `ifconfig [eth0]`, `ping [-6] [-c 1..4] HOST`, `disk list` |
+| List or read files | `ls [PATH]`, `cat PATH` for UTF-8 text up to 4,095 bytes |
+| Create or copy files | `mkdir PATH`, `touch PATH`, `cp SRC DST` for one file up to 1 MiB with a new destination |
+
+The reference marks commands for the user to run with `[skill]`. This includes deleting, moving or overwriting files, running other HPX programs, editing settings, formatting disks, shutdown and reboot. The reference also covers the shell built-ins and chat shortcuts. Commands run by the tool use bundled HPX programs. The tool blocks file access within `/data/HaloOS`, which stores settings and extension files. Command output, including any file text you ask the tool to read, goes to the configured model endpoint.
 
 ## Write a custom skill
 
@@ -57,4 +74,4 @@ Run `/tool custom team` and ask the model to look up a team. The selected tool's
 
 Use a tool-capable endpoint and model. HaloOS handles one local tool call per user turn through either Responses or Chat Completions. It waits for a complete call, checks the function name and arguments against the enabled tool, then sends the result using the same call ID. If that request is retried, HaloOS resends the existing result. The final reply enters conversation history.
 
-HPX programs are available through the shell. Model tools run the built-in functions and the lookup or search operations described above. [HPX SDK](hpx-sdk.md) · [Function-calling protocol](https://developers.openai.com/api/docs/guides/function-calling)
+[HPX SDK](hpx-sdk.md) · [Function-calling protocol](https://developers.openai.com/api/docs/guides/function-calling)

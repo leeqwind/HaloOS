@@ -41,6 +41,7 @@ typedef struct {
     size_t size;
     bool seed_on_disk;
     unsigned grants;
+    const char *usage;
 } SeedFile;
 extern const SeedFile seeds[];
 extern const size_t seed_count;

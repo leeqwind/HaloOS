@@ -59,6 +59,7 @@ void fixture_shell(void) {
 }
 #ifdef FIXTURE_NET
 void extensions_worker(void) {}
+const Shortcut *shortcut_at(unsigned index) { return NULL; }
 size_t conventional_bytes;
 u64 first_frame_ms;
 bool bios_boot, busy;

@@ -212,6 +212,9 @@ static const Shortcut shortcuts[] = {
     {"tools", "", "查看内置和自定义模型工具"},
 };
 #define SHORTCUT_COUNT (sizeof shortcuts / sizeof shortcuts[0])
+const Shortcut *shortcut_at(unsigned index) {
+    return index < SHORTCUT_COUNT ? &shortcuts[index] : NULL;
+}
 bool shortcut_typing(void) {
     return input[0] == '/' && input[1] != '/' && !strchr(input, ' ');
 }

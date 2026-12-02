@@ -41,6 +41,7 @@ def harness():
     include = [
         ROOT / "include",
         B / "generated",
+        build.FAT,
         build.LW / "src/include",
         build.TLS / "include",
         *incs,

@@ -19,7 +19,7 @@ static mbedtls_ssl_context ssl;
 static mbedtls_ssl_config conf;
 static mbedtls_ctr_drbg_context drbg;
 static struct tcp_pcb *socket;
-static enum { IDLE, RETRY_WAIT, RESOLVE, CONNECT, TLS_START, HANDSHAKE, SENDING, READING } stage;
+static enum { IDLE, TOOL_WAIT, RETRY_WAIT, RESOLVE, CONNECT, TLS_START, HANDSHAKE, SENDING, READING } stage;
 static Url url;
 static u8 rx[65536];
 static size_t head, tail, sent, total;
@@ -548,8 +548,10 @@ static bool remote_begin(void) {
 }
 static void run_tool(void) {
     const ToolCall *call = json_tool_call();
-    if (!busy || message_count < 2 || context_is_compacting() ||
-        !extensions_record_exchange(call, history[message_count - 1].text)) {
+    ExtensionCall state = EXT_CALL_INVALID;
+    if (busy && message_count >= 2 && !context_is_compacting())
+        state = extensions_record_exchange(call, history[message_count - 1].text);
+    if (state == EXT_CALL_INVALID) {
         finish(REPLY_FAILED, "Tool is not enabled or received invalid arguments");
         return;
     }
@@ -558,6 +560,11 @@ static void run_tool(void) {
     reply_restart();
     console_line(message);
     close_request();
+    if (state == EXT_CALL_PENDING) {
+        stage = TOOL_WAIT;
+        status("正在执行 HaloOS 命令…");
+        return;
+    }
     if (begin_request())
         status(message);
     else
@@ -573,6 +580,14 @@ static bool transport_closed(int r) {
 static void remote_poll(void) {
     if (stage == IDLE)
         return;
+    if (stage == TOOL_WAIT) {
+        if (extensions_complete_exchange()) {
+            stage = IDLE;
+            if (!begin_request())
+                finish(REPLY_FAILED, info);
+        }
+        return;
+    }
     if (stage == RETRY_WAIT) {
         if (ticks < retry_at)
             return;

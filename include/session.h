@@ -17,6 +17,7 @@ typedef struct {
 } Shortcut;
 bool shortcut_typing(void);
 const Shortcut *shortcut_option(unsigned index);
+const Shortcut *shortcut_at(unsigned index);
 extern unsigned shortcut_index, panel_scroll;
 const char *session_panel(void);
 

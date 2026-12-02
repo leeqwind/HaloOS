@@ -1,7 +1,10 @@
 // Usage: shell
 #include "parse.h"
-static const char *builtins[] = {"cd PATH", "wait PID", "clear", "help [COMMAND]",
-                                 "run PATH [ARGS] [&]"};
+static const char *builtins[] = {
+#define SHELL_COMMAND(usage) usage,
+#include "shell_commands.inc"
+#undef SHELL_COMMAND
+};
 static const char *dirs[] = {"/sys/bin", "/data/bin"};
 
 static int resolve_tool(const char *name, bool explicit_path, char path[HALO_PATH]) {

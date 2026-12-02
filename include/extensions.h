@@ -2,6 +2,7 @@
 #include "halo.h"
 
 typedef enum { EXT_SKILL, EXT_TOOL } ExtensionKind;
+typedef enum { EXT_CALL_INVALID, EXT_CALL_READY, EXT_CALL_PENDING } ExtensionCall;
 enum {
     EXT_NAME = 48,
     EXT_DESCRIPTION = 240,
@@ -33,7 +34,8 @@ const char *extensions_skill(void);
 const AgentTool *extensions_tool(void);
 bool extensions_execute(const ToolCall *call, char result[EXT_RESULT]);
 const ToolExchange *extensions_exchange(void);
-bool extensions_record_exchange(const ToolCall *call, const char *assistant_text);
+ExtensionCall extensions_record_exchange(const ToolCall *call, const char *assistant_text);
+bool extensions_complete_exchange(void);
 void extensions_clear_exchange(void);
 
 void json_tool_reset(void);

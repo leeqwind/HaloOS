@@ -12,11 +12,28 @@
 | --- | --- |
 | `/skills`、`/tools` | 查看内置、自定义条目和当前启用项。 |
 | `/skill builtin explain` | 启用内置讲解技能。还可以选用 `summarize` 摘要技能。 |
+| `/skill builtin commands` | 为模型提供全部内置命令行命令和聊天指令的用法。 |
 | `/tool builtin text_info` | 允许模型统计 Unicode 码点和 UTF-8 字节数。另一个内置工具 `halo_version` 返回来宾版本。 |
+| `/tool builtin halo_command` | 允许模型执行受支持的内置命令并查询命令用法。 |
 | `/skill custom NAME`、`/tool custom NAME` | 从 `/data/HaloOS` 加载指定的自定义条目。 |
 | `/skill off`、`/tool off` | 关闭当前技能或模型工具。 |
 
 一个会话可同时启用一个技能和一个工具。默认均关闭，执行 `/new` 或重启后会清除选择。磁盘上的定义可继续使用，修改文件后重新启用即可读入新内容。
+
+## 在对话中使用 HaloOS 命令
+
+执行 `/skill builtin commands` 和 `/tool builtin halo_command` 后，可以直接让模型“查看空闲内存”或“列出 /sys/bin 中的文件”。单独启用技能也能让模型获得命令参考。模型可用工具中的 `help` 或 `help COMMAND` 查询具体用法，例如 `help /retry`。
+
+工具通过 `input` 接收一条命令。含空格的路径用双引号括起来。相对路径以调用时命令行的工作目录为起点。模型可直接调用以下命令。
+
+| 用途 | 用法 |
+| --- | --- |
+| 查询系统状态 | `version`、`mem`、`net`、`power`、`ps`、`pwd` |
+| 诊断网络和磁盘 | `ifconfig [eth0]`、`ping [-6] [-c 1..4] HOST`、`disk list` |
+| 列出或读取文件 | `ls [PATH]`、`cat PATH`（最多 4,095 字节的 UTF-8 文本） |
+| 创建或复制文件 | `mkdir PATH`、`touch PATH`、`cp SRC DST`（最多 1 MiB 的单个文件，目标须为新路径） |
+
+标为 `[skill]` 的命令由模型解释用法，用户在相应界面执行。删除、移动和覆盖文件，运行其他 HPX 程序，修改配置、格式化磁盘、关机和重启都适用这一方式。命令参考还覆盖 Shell 内建命令和聊天快捷指令。工具调用使用 ISO 内置的 HPX 程序，禁止访问保存配置和扩展文件的 `/data/HaloOS`。命令输出会回传给当前模型端点，包括用户要求读取的文件正文。
 
 ## 编写自定义技能
 
@@ -57,4 +74,4 @@ description=按准确的团队名称查询联系人。
 
 使用支持工具调用的端点和模型。Responses 和 Chat Completions 每个用户轮次都支持一次本地调用。HaloOS 收到完整调用后，会核对函数名和参数，再用同一调用 ID 回传结果。回传请求遇到网络故障时，系统重发已有结果。最终回答进入对话历史。
 
-HPX 程序可在命令行中运行。模型工具提供上述内置函数、查表和搜索操作。[HPX SDK](hpx-sdk.md) · [函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)
+[HPX SDK](hpx-sdk.md) · [函数调用协议](https://developers.openai.com/api/docs/guides/function-calling)

@@ -1,4 +1,5 @@
 #include "extensions.h"
+#include "agent_commands.h"
 #include "console.h"
 #include "halo_version.h"
 #include "session.h"
@@ -9,8 +10,9 @@ static const struct {
 } built_skills[] = {
     {"explain", "解释概念时先给出直接答案，再用简短例子说明原理。指出影响结论的假设，并沿用用户的语言。"},
     {"summarize", "提炼要点，保留原文中的姓名、日期、数值、决定和未完成事项。遇到不确定的信息时注明来源或不确定性。"},
+    {"commands", NULL},
 };
-typedef enum { TOOL_OFF, TOOL_VERSION, TOOL_TEXT_INFO, TOOL_LOOKUP, TOOL_SEARCH } ToolMode;
+typedef enum { TOOL_OFF, TOOL_VERSION, TOOL_TEXT_INFO, TOOL_LOOKUP, TOOL_SEARCH, TOOL_COMMAND } ToolMode;
 static const struct {
     ToolMode mode;
     AgentTool tool;
@@ -18,6 +20,9 @@ static const struct {
     {TOOL_VERSION, {"halo_version", "Return the installed HaloOS release.", false}},
     {TOOL_TEXT_INFO,
      {"text_info", "Count Unicode code points and UTF-8 bytes in the supplied text.", true}},
+    {TOOL_COMMAND,
+     {"halo_command", "Run an allowed HaloOS command. Input is one command with quoted paths. "
+                      "Use help or help COMMAND to find callable syntax and user-run commands.", true}},
 };
 typedef struct {
     AgentTool metadata;
@@ -32,6 +37,7 @@ static struct {
 } skill;
 static Tool selected_tool;
 static ToolExchange exchange;
+static bool command_pending;
 static char panel[4096];
 static enum { EXT_IDLE, EXT_LIST, EXT_LOAD } pending;
 static ExtensionKind pending_kind;
@@ -203,7 +209,10 @@ static bool select_builtin(ExtensionKind kind, const char *name) {
         for (unsigned i = 0; i < sizeof built_skills / sizeof built_skills[0]; i++) {
             if (!strcmp(name, built_skills[i].name)) {
                 strcpy(skill.name, name);
-                strcpy(skill.text, built_skills[i].instructions);
+                if (built_skills[i].instructions)
+                    strcpy(skill.text, built_skills[i].instructions);
+                else
+                    agent_command_skill(skill.text);
                 skill.custom = false;
                 return true;
             }
@@ -358,11 +367,15 @@ static void lookup_data(const char *input, char result[EXT_RESULT]) {
     strcpy(result, "Key not found.");
 }
 
-bool extensions_execute(const ToolCall *call, char result[EXT_RESULT]) {
+static bool decode_input(const ToolCall *call, char input[EXT_INPUT]) {
     const AgentTool *tool = extensions_tool();
+    return tool && !strcmp(tool->name, call->name) &&
+           json_tool_input(call->arguments, tool->takes_input, input) && valid_utf8(input);
+}
+
+bool extensions_execute(const ToolCall *call, char result[EXT_RESULT]) {
     char input[EXT_INPUT];
-    if (!tool || strcmp(tool->name, call->name) ||
-        !json_tool_input(call->arguments, tool->takes_input, input) || !valid_utf8(input))
+    if (!decode_input(call, input))
         return false;
     if (!*input && (selected_tool.mode == TOOL_LOOKUP || selected_tool.mode == TOOL_SEARCH)) {
         strcpy(result, "Input must be nonempty.");
@@ -399,15 +412,32 @@ const ToolExchange *extensions_exchange(void) {
     return *exchange.call.id ? &exchange : NULL;
 }
 
-bool extensions_record_exchange(const ToolCall *call, const char *assistant_text) {
-    if (*exchange.call.id || !extensions_execute(call, exchange.result))
-        return false;
+ExtensionCall extensions_record_exchange(const ToolCall *call, const char *assistant_text) {
+    if (*exchange.call.id)
+        return EXT_CALL_INVALID;
+    if (selected_tool.mode == TOOL_COMMAND) {
+        char input[EXT_INPUT];
+        if (!decode_input(call, input))
+            return EXT_CALL_INVALID;
+        command_pending = agent_command_start(input, exchange.result);
+    } else if (!extensions_execute(call, exchange.result))
+        return EXT_CALL_INVALID;
     exchange.call = *call;
     strcpy(exchange.assistant_text, assistant_text);
-    return true;
+    return command_pending ? EXT_CALL_PENDING : EXT_CALL_READY;
+}
+
+bool extensions_complete_exchange(void) {
+    if (command_pending && agent_command_result(exchange.result))
+        command_pending = false;
+    return !command_pending;
 }
 
 void extensions_clear_exchange(void) {
+    if (command_pending) {
+        agent_command_cancel();
+        command_pending = false;
+    }
     if (*exchange.call.id)
         memset(&exchange, 0, sizeof exchange);
 }

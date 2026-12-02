@@ -1,6 +1,7 @@
 // Native component harness. The TCP byte queues stand in for e1000/lwIP.
 // Requests, history, HTTP, TLS, SSE, input and rendering use the kernel objects.
 #include "dns_answers.h"
+#include "process.h"
 #include "session.h"
 #include "settings.h"
 #include "console.h"
@@ -200,6 +201,10 @@ API void host_command(const char *s) {
 API void host_poll(void) {
     ticks++;
     model_backend.poll();
+}
+API void host_pump_storage(void) {
+    fixture_drain();
+    storage_poll();
 }
 API void host_advance(unsigned elapsed_ticks) {
     ticks += elapsed_ticks;

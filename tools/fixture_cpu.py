@@ -73,6 +73,7 @@ def guest_objects(bin, includes, network=False):
     )
     names = (
         "jobs",
+        "agent_commands",
         "process",
         "files",
         "volume",

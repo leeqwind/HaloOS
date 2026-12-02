@@ -148,4 +148,50 @@ def test_extensions(h, send, take, inject, response):
     )
     assert not h.host_busy() and b"not enabled" in h.host_status() and not take(h)
     send(h, "/new")
-    print("PASS: extension catalogs, skill instructions, both tool protocols, tool replay and authorization.")
+    for mode in ("responses", "chat"):
+        h.host_command(("config protocol " + mode).encode())
+        send(h, "/skill builtin commands")
+        send(h, "/tool builtin halo_command")
+        send(h, "List /sys/bin")
+        first = request()
+        arguments = json.dumps({"input": "ls /sys/bin"})
+        if mode == "responses":
+            reference = first["instructions"]
+            function = first["tools"][0]
+            item = {
+                "type": "function_call", "id": "fc_command", "call_id": "call_command",
+                "name": "halo_command", "arguments": arguments,
+            }
+            stream(
+                {"type": "response.output_item.done", "item": item},
+                {"type": "response.completed", "response": {"output": [item]}},
+            )
+        else:
+            reference = first["messages"][0]["content"]
+            function = first["tools"][0]["function"]
+            stream(
+                {"choices": [{"delta": {"tool_calls": [{
+                    "index": 0, "id": "call_command", "type": "function",
+                    "function": {"name": "halo_command", "arguments": arguments},
+                }]}, "finish_reason": "tool_calls"}]},
+                "[DONE]",
+            )
+        assert function["name"] == "halo_command"
+        assert "[tool] ls [PATH]" in reference and "[skill] /retry" in reference
+        assert "[skill] shutdown" in reference and "[skill] run PATH" in reference
+        assert h.host_busy() and not take(h)
+        h.host_pump_storage()
+        follow = request()
+        assert follow["tool_choice"] == "none"
+        result = follow["input"][-1] if mode == "responses" else follow["messages"][-1]
+        assert "version.hpx\n" in result.get("output", result.get("content", ""))
+        assert result.get("call_id", result.get("tool_call_id")) == "call_command"
+        h.host_input(None, 0)
+        h.host_poll()
+        h.host_advance(100)
+        assert request() == follow
+        inject(h, response(mode))
+        h.host_poll()
+        assert not h.host_busy()
+        send(h, "/new")
+    print("PASS: extension catalogs, command execution, both tool protocols, replay and authorization.")

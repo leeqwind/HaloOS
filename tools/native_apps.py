@@ -105,9 +105,12 @@ def seed_assets(bin, includes, root, build, run, save):
         for start in range(0, len(b), 32):
             rows.append(",".join(str(v) for v in b[start : start + 32]) + ",")
         rows.append("};")
-        names.append((name, metadata(src, "Seed", "0"), metadata(src, "Grant", "0")))
+        names.append(
+            (name, metadata(src, "Seed", "0"), metadata(src, "Grant", "0"),
+             metadata(src, "Usage", name))
+        )
     rows.append("const SeedFile seeds[]={")
-    for index, (name, seed, grant) in enumerate(names):
+    for index, (name, seed, grant, usage) in enumerate(names):
         symbol = "image_" + str(index)
         rows.append(
             "{"
@@ -120,6 +123,8 @@ def seed_assets(bin, includes, root, build, run, save):
             + seed
             + ","
             + grant
+            + ","
+            + json.dumps(usage, ensure_ascii=False)
             + "},"
         )
     rows += ["};", "const size_t seed_count=sizeof seeds/sizeof seeds[0];"]

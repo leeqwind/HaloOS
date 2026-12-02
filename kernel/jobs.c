@@ -1,4 +1,5 @@
 #include "process.h"
+#include "agent_commands.h"
 #include "extensions.h"
 #include "session.h"
 #include "power.h"
@@ -153,7 +154,8 @@ static int service_call(Task *t) {
         if (b > HALO_IO || !space_read(m, a, data, (size_t)b))
             return H_INVALID;
         data[b] = 0;
-        console_line((char *)data);
+        if (!agent_command_capture(t->pid, data, (size_t)b))
+            console_line((char *)data);
         return (int)b;
     case H_READ:
     case H_WRITE: {
@@ -283,8 +285,10 @@ static void work(void) {
         if (!power_pending() && !shell_pid)
             start_shell();
         settings_writeback();
-        if (!power_pending())
+        if (!power_pending()) {
             extensions_worker();
+            agent_command_worker();
+        }
         auto_sync();
         if (power_pending() && !stop_tasks && ticks >= drain_deadline) {
             if (fs_flush_handles() < 0)
