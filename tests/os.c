@@ -757,6 +757,7 @@ int main(int argc, char **argv) {
     mmio[0x60 + 9] = 0xeb140101;
     heap_init(heap, sizeof heap);
     process_enabled = true;
+    app_start();
     worker_start();
     if (!strcmp(argv[1], "iso") || !strcmp(argv[1], "ide-first"))
         mmio[3] = 0;
@@ -935,6 +936,7 @@ int main(int argc, char **argv) {
         expect_contents("/data/项目/dos.txt", edited, sizeof edited - 1);
         CHECK(!writes && !strcmp(endpoint, "https://first.test/v1") && !responses);
         CHECK(!strcmp(model_name, "初始模型") && !strcmp(api_key, "initial-test-value"));
+        CHECK(!strcmp(info, "Ready"));
         cmd("config");
         CHECK(!strcmp(info, "Model settings saved to /data/HaloOS/model.cfg"));
         unsigned first_line = console_count;
@@ -972,6 +974,7 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[1], "settings-restore-key")) {
         CHECK(!strcmp(endpoint, "https://first.test/v1") && !strcmp(model_name, "新模型"));
         CHECK(!responses && !strcmp(api_key, "persisted-test-value"));
+        CHECK(!strcmp(info, "Ready"));
         CHECK(send_command("config endpoint https://first.test/alternate"));
         poll();
         expect_settings(endpoint, model_name, "persisted-test-value");

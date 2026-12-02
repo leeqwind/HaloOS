@@ -48,7 +48,7 @@ void status(const char *s) {
     revision++;
 }
 void app_start(void) {
-    status("F1 配置模型服务    / 查看对话指令");
+    status("Ready");
 }
 void reply_delta(const char *s) {
     if (!busy)

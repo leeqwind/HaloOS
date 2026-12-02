@@ -115,8 +115,7 @@ void settings_load(void) {
             }
             memset(text, 0, sizeof text);
             if (saved) {
-                status(from_backup ? "Model settings restored from /data/HaloOS/model.bak"
-                                   : "Model settings restored from " MODEL_PROFILE_PATH);
+                revision++;
                 // A missing primary means the last replacement stopped between renames.
                 // Leave that backup in place until either the rename or the next save succeeds.
                 if (from_backup)
