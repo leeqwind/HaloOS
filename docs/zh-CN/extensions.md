@@ -11,20 +11,23 @@
 | 命令 | 作用 |
 | --- | --- |
 | `/skills`、`/tools` | 查看内置、自定义条目和当前启用项。 |
+| `/skill auto`、`/tool auto` | 恢复默认的内置技能和只读命令工具。 |
 | `/skill builtin explain` | 启用内置讲解技能。还可以选用 `summarize` 摘要技能。 |
 | `/skill builtin commands` | 为模型提供全部内置命令行命令和聊天指令的用法。 |
 | `/tool builtin text_info` | 允许模型统计 Unicode 码点和 UTF-8 字节数。另一个内置工具 `halo_version` 返回来宾版本。 |
-| `/tool builtin halo_command` | 允许模型执行受支持的内置命令并查询命令用法。 |
+| `/tool builtin halo_command` | 选择完整命令工具，增加受限的文本读取、文件创建和复制等能力。 |
 | `/skill custom NAME`、`/tool custom NAME` | 从 `/data/HaloOS` 加载指定的自定义条目。 |
 | `/skill off`、`/tool off` | 关闭当前技能或模型工具。 |
 
-一个会话可同时启用一个技能和一个工具。默认均关闭，执行 `/new` 或重启后会清除选择。磁盘上的定义可继续使用，修改文件后重新启用即可读入新内容。
+HaloOS 启动时自动提供讲解、摘要和来宾文件查询的内置指导，并向模型提供一个只读命令工具。手动选择的技能或工具会替代当前会话的默认项。执行 `/new` 会把手动选择恢复为自动模式，保留用户明确关闭的设置。重启后恢复两项默认设置。磁盘上的自定义定义可继续使用，修改文件后重新启用即可读入新内容。
 
 ## 在对话中使用 HaloOS 命令
 
-执行 `/skill builtin commands` 和 `/tool builtin halo_command` 后，可以直接让模型“查看空闲内存”或“列出 /sys/bin 中的文件”。单独启用技能也能让模型获得命令参考。模型可用工具中的 `help` 或 `help COMMAND` 查询具体用法，例如 `help /retry`。
+在新会话里直接问「我电脑上有什么文件？」。支持工具调用的模型可以执行 `ls`，查看来宾当前目录，初始为 `/data`。没有挂载数据盘时，省略路径的 `ls` 会列出 `/sys/bin` 并说明原因。也可直接问指定的来宾路径，例如 `/data1`。工具返回实际目录和文件名。文件访问范围限于 HaloOS 来宾，访问 VMware 宿主机的文件需要独立接入。
 
-工具通过 `input` 接收一条命令。含空格的路径用双引号括起来。相对路径以调用时命令行的工作目录为起点。模型可直接调用以下命令。
+自动模式接受 `ls`、`version`、`mem`、`net`、`power`、`ps`、`pwd`、只读的 `ifconfig` 和 `disk list`。手动执行 `/tool builtin halo_command` 可增加正文读取、创建、复制和 ping。按需启用 `/skill builtin commands` 可给模型提供完整的命令参考。两种工具模式都支持 `help` 或 `help COMMAND`，会标注当前可调用的语法。模型端点缺少函数调用支持时，可用 `/tool off` 切到纯文本对话。
+
+工具通过 `input` 接收一条命令。含空格的路径用双引号括起来。相对路径以调用时命令行的工作目录为起点。完整模式可调用以下命令。
 
 | 用途 | 用法 |
 | --- | --- |

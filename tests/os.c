@@ -346,8 +346,8 @@ static void extension_command(const char *line) {
         poll();
     CHECK(!extensions_pending());
 }
-static void command_result(const char *line, char out[EXT_RESULT]) {
-    CHECK(agent_command_start(line, out));
+static void command_result(const char *line, bool automatic, char out[EXT_RESULT]) {
+    CHECK(agent_command_start(line, automatic, out));
     for (unsigned i = 0; i < 500; i++) {
         poll();
         if (agent_command_result(out))
@@ -358,7 +358,7 @@ static void command_result(const char *line, char out[EXT_RESULT]) {
 static void agent_command_checks(void) {
     static const char content[] = "Chat fixture 测试\n";
     char result[EXT_RESULT];
-    CHECK(!agent_command_start("help", result));
+    CHECK(!agent_command_start("help", false, result));
     for (size_t i = 0; i < seed_count; i++)
         CHECK(strstr(result, seeds[i].usage));
     for (unsigned i = 0; shortcut_at(i); i++) {
@@ -366,34 +366,45 @@ static void agent_command_checks(void) {
         strcat(name, shortcut_at(i)->name);
         CHECK(strstr(result, name));
     }
-    CHECK(!agent_command_start("rm -r /data", result) && strstr(result, "[skill] rm [-r] PATH"));
-    CHECK(!agent_command_start("help rmdir", result) && strstr(result, "--force") &&
+    CHECK(!agent_command_start("rm -r /data", false, result) && strstr(result, "[skill] rm [-r] PATH"));
+    CHECK(!agent_command_start("help rmdir", false, result) && strstr(result, "--force") &&
           strstr(result, "只接受目录"));
-    CHECK(!agent_command_start("ifconfig eth0 dhcp", result) && strstr(result, "[skill] ifconfig"));
-    CHECK(!agent_command_start("disk init 0 CONFIRM", result) && strstr(result, "[tool] disk list"));
-    CHECK(!agent_command_start("ping -c 5 localhost", result) && strstr(result, "[skill] ping"));
-    CHECK(!agent_command_start("version &", result));
-    command_result("mkdir /data/assistant", result);
+    CHECK(!agent_command_start("ifconfig eth0 dhcp", true, result) && strstr(result, "[skill] ifconfig"));
+    CHECK(!agent_command_start("disk init 0 CONFIRM", true, result) && strstr(result, "[tool] disk list"));
+    CHECK(!agent_command_start("ping -c 5 localhost", false, result) && strstr(result, "[skill] ping"));
+    CHECK(!agent_command_start("version &", true, result));
+    command_result("mkdir /data/assistant", false, result);
     CHECK(!strcmp(result, "Command completed."));
+    command_result("ls /data/assistant", true, result);
+    CHECK(!strcmp(result, "Directory: /data/assistant\n(empty directory)"));
     extension_file("/data/assistant/测试 file.txt", content);
     cmd("cd /data/assistant");
-    command_result("cat \"测试 file.txt\"", result);
+    command_result("ls", true, result);
+    CHECK(!strcmp(result, "Directory: /data/assistant\n测试 file.txt\n"));
+    CHECK(!agent_command_start("cat \"测试 file.txt\"", true, result) &&
+          strstr(result, "[skill] cat PATH") && !strstr(result, content));
+    CHECK(!agent_command_start("touch blocked.txt", true, result) &&
+          strstr(result, "[skill] touch PATH"));
+    CHECK(fs_stat(&shell_fs, "/data/assistant/blocked.txt", &(HaloEntry){0}) == H_NOENT);
+    command_result("cat \"测试 file.txt\"", false, result);
     CHECK(!strcmp(result, content));
-    command_result("cp \"测试 file.txt\" copy.txt", result);
+    command_result("cp \"测试 file.txt\" copy.txt", false, result);
     CHECK(!strcmp(result, "Command completed."));
     expect_contents("/data/assistant/copy.txt", content, sizeof content - 1);
-    command_result("cp \"测试 file.txt\" copy.txt", result);
+    command_result("cp \"测试 file.txt\" copy.txt", false, result);
     CHECK(strstr(result, os_error(H_EXISTS)));
-    command_result("cat ../HALOOS/tools/catalog/DATA.txt", result);
+    command_result("cat ../HALOOS/tools/catalog/DATA.txt", false, result);
     CHECK(strstr(result, os_error(H_DENIED)) && !strstr(result, "项目"));
-    command_result("touch ../HALOOS/blocked.txt", result);
+    command_result("ls ../HALOOS", true, result);
+    CHECK(strstr(result, os_error(H_DENIED)) && !strstr(result, "model.cfg"));
+    command_result("touch ../HALOOS/blocked.txt", false, result);
     CHECK(strstr(result, os_error(H_DENIED)));
-    CHECK(agent_command_start("touch cancelled.txt", result));
+    CHECK(agent_command_start("touch cancelled.txt", false, result));
     agent_command_cancel();
     poll();
     CHECK(!agent_command_result(result));
     CHECK(fs_stat(&shell_fs, "/data/assistant/cancelled.txt", &(HaloEntry){0}) == H_NOENT);
-    command_result("touch created.txt", result);
+    command_result("touch created.txt", false, result);
     CHECK(!strcmp(result, "Command completed."));
     expect_contents("/data/assistant/created.txt", "", 0);
     cmd("cd /data");
@@ -443,7 +454,8 @@ static void extension_checks(void) {
     strcpy(call.arguments, "{\"input\":\"Halo\"}");
     CHECK(extensions_execute(&call, result) && !strcmp(result, "项目\tHaloOS\n"));
     extension_command("/new");
-    CHECK(!*extensions_skill() && !extensions_tool());
+    CHECK(strstr(extensions_skill(), "HaloOS guest") &&
+          extensions_tool() && !strcmp(extensions_tool()->name, "halo_command"));
     puts("PASS: custom skill and both custom tool modes loaded from FAT32, catalog provenance, and argument validation.");
     agent_command_checks();
 }
@@ -1028,7 +1040,8 @@ int main(int argc, char **argv) {
         for (unsigned i = first_line; i < console_count; i++)
             listed_profile |= !strcmp(console_lines[i % CONSOLE_LINES], "model.cfg");
         CHECK(listed_profile);
-        CHECK(!*extensions_skill() && !extensions_tool());
+        CHECK(strstr(extensions_skill(), "HaloOS guest") &&
+              extensions_tool() && !strcmp(extensions_tool()->name, "halo_command"));
         extension_command("/tool custom catalog");
         CHECK(extensions_tool() && !strcmp(extensions_tool()->name, "catalog"));
         extension_command("/tool off");

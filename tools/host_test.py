@@ -622,7 +622,7 @@ def run():
         raw = take(h)
         assert (
             raw.startswith(b"POST /v1/chat/completions ")
-            and len(json.loads(raw.split(b"\r\n\r\n")[1])["messages"]) == 21 + 2 * i
+            and len(json.loads(raw.split(b"\r\n\r\n")[1])["messages"]) == 22 + 2 * i
         )
         inject(h, response("chat"))
         h.host_poll()

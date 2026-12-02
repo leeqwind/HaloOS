@@ -67,6 +67,15 @@ def test_context(h, send, take):
         h.host_input(data, len(data))
         h.host_poll()
 
+    def conversation(body, field):
+        messages = body[field]
+        if field == "messages":
+            assert messages[0]["role"] == "system"
+            assert "call halo_command with ls" in messages[0]["content"]
+            return messages[1:]
+        assert "call halo_command with ls" in body["instructions"]
+        return messages
+
     for mode, field in (("responses", "input"), ("chat", "messages")):
         h.host_command(("config protocol " + mode).encode())
         send(h, "/new")
@@ -77,7 +86,7 @@ def test_context(h, send, take):
         h.host_key(27)
         for i in range(6):
             send(h, f"question-{i}")
-            messages = request()[field]
+            messages = conversation(request(), field)
             assert messages[0]["role"] == "user" and pin in messages[0]["content"]
             assert messages[-1] == {"role": "user", "content": f"question-{i}"}
             answer(mode, f"answer-{i}")
@@ -85,6 +94,7 @@ def test_context(h, send, take):
         for result in ("cancelled", "", "界" * 1025, summary):
             send(h, "/compact" if result == "cancelled" else "/retry")
             body = request()
+            assert "tools" not in body
             messages = body[field]
             if mode == "responses":
                 assert body["instructions"] and not body["store"]
@@ -115,7 +125,7 @@ def test_context(h, send, take):
             ) and "do not commit" not in panel and "discard partial summary" not in panel
             h.host_key(27)
         send(h, "//literal")
-        messages = request()[field]
+        messages = conversation(request(), field)
         assert messages[0]["role"] == "user"
         assert pin in messages[0]["content"] and summary in messages[0]["content"]
         assert [m["content"] for m in messages[1:]] == [
@@ -135,18 +145,18 @@ def test_context(h, send, take):
         h.host_key(27)
         send(h, "/new")
         send(h, "clean")
-        assert request()[field] == [{"role": "user", "content": "clean"}]
+        assert conversation(request(), field) == [{"role": "user", "content": "clean"}]
         answer(mode, "ok")
 
     # A full display window and a full model history have distinct eviction rules.
     send(h, "/new")
     for i in range(24):
         send(h, f"q{i}")
-        assert len(request()["messages"]) == 2 * i + 1
+        assert len(conversation(request(), "messages")) == 2 * i + 1
         if i == 7:
             send(h, "/stop")
             send(h, "/retry")
-            assert len(request()["messages"]) == 2 * i + 1
+            assert len(conversation(request(), "messages")) == 2 * i + 1
         answer("chat", f"a{i}")
     send(h, "q24")
     messages = request()["messages"]
@@ -156,7 +166,7 @@ def test_context(h, send, take):
     )
     answer("chat", "摘要保留了早期目标")
     assert h.host_busy()
-    messages = request()["messages"]
+    messages = conversation(request(), "messages")
     assert (
         len(messages) == 10
         and messages[1]["content"] == "q20"
@@ -190,7 +200,7 @@ def test_context(h, send, take):
     send(h, "/retry")
     assert request() == original
     answer("chat", "较早长文摘要")
-    messages = request()["messages"]
+    messages = conversation(request(), "messages")
     assert (
         messages[-1]["content"] == "pending"
         and "较早长文摘要" in messages[0]["content"]

@@ -11,20 +11,23 @@ Use these commands in the chat interface or the shell. F2 switches to English fo
 | Command | Action |
 | --- | --- |
 | `/skills`, `/tools` | Show built-in and custom entries and the active selection. |
+| `/skill auto`, `/tool auto` | Restore the built-in defaults for guidance and read-only commands. |
 | `/skill builtin explain` | Use the built-in explanation skill. `summarize` is also available. |
 | `/skill builtin commands` | Give the model the command reference for all built-in CLI and chat commands. |
 | `/tool builtin text_info` | Allow the model to count Unicode code points and UTF-8 bytes. `halo_version` returns the guest release. |
-| `/tool builtin halo_command` | Allow the model to run supported built-in commands and look up command syntax. |
+| `/tool builtin halo_command` | Select the full command tool, including bounded text reads and supported file creation and copying. |
 | `/skill custom NAME`, `/tool custom NAME` | Load the named custom entry from `/data/HaloOS`. |
 | `/skill off`, `/tool off` | Disable the selected skill or model tool. |
 
-The conversation can have one active skill and one active tool. Both start disabled and reset when you run `/new` or reboot. The definitions on the data disk persist. Select an entry again to load changes from its files.
+HaloOS starts with built-in guidance for explanations, summaries, and guest file queries, and offers one read-only command tool to the model. Selecting a skill or tool replaces its default for the conversation. `/new` returns named selections to automatic mode and preserves explicit off settings. A reboot restores both defaults. Custom definitions persist on the data disk. Select an entry again to load changes from its files.
 
 ## Use HaloOS commands in chat
 
-Run `/skill builtin commands` and `/tool builtin halo_command`, then ask the model to do something such as “Show the free memory” or “List the files in /sys/bin.” The skill supplies the command reference even when the selected tool is disabled. The tool also accepts `help` and `help COMMAND`, including queries such as `help /retry`, for the current syntax.
+Ask “What files are on my computer?” in a fresh HaloOS session. A tool-capable model can run `ls` to list the guest's current directory, which starts at `/data`. With no mounted data disk, an unqualified `ls` lists `/sys/bin` and says so. You can also ask for a specific guest path such as `/data1`. The tool returns the actual directory and names. Its file access is inside the HaloOS guest, so VMware host files need a separate integration.
 
-The tool accepts one command string in `input`. Double-quote paths containing spaces. Relative paths start from the shell's working directory at the time of invocation. The callable commands are:
+Automatic mode accepts `ls`, `version`, `mem`, `net`, `power`, `ps`, `pwd`, read-only `ifconfig`, and `disk list`. Choose `/tool builtin halo_command` to add file-content reads, creation, copying, and ping. The optional `/skill builtin commands` gives the model the full command reference. The tool accepts `help` and `help COMMAND` in both modes and reports which syntax it can run. For a model endpoint without function calling, use `/tool off` for text-only chat.
+
+The tool accepts one command string in `input`. Double-quote paths containing spaces. Relative paths start from the shell's working directory at the time of invocation. Full mode supports these commands:
 
 | Purpose | Syntax |
 | --- | --- |

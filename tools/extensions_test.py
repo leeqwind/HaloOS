@@ -39,6 +39,7 @@ def test_extensions(h, send, take, inject, response):
     send(h, "/tools")
     panel = h.host_panel().decode()
     assert "内置" in panel and "halo_version" in panel and "自定义" in panel
+    assert "auto (只读 halo_command)" in panel
     h.host_key(27)
     send(h, "/tool custom nonexistent")
     assert "读取自定义扩展失败" in h.host_status().decode()
@@ -128,6 +129,7 @@ def test_extensions(h, send, take, inject, response):
 
         send(h, "/tool off")
         send(h, "/skill off")
+        send(h, "/new")
         send(h, "Extensions disabled")
         final = request()
         assert "tools" not in final and "instructions" not in final
@@ -148,13 +150,12 @@ def test_extensions(h, send, take, inject, response):
     )
     assert not h.host_busy() and b"not enabled" in h.host_status() and not take(h)
     send(h, "/new")
+    send(h, "/skill auto")
     for mode in ("responses", "chat"):
         h.host_command(("config protocol " + mode).encode())
-        send(h, "/skill builtin commands")
-        send(h, "/tool builtin halo_command")
-        send(h, "List /sys/bin")
+        send(h, "What files are on my computer?")
         first = request()
-        arguments = json.dumps({"input": "ls /sys/bin"})
+        arguments = json.dumps({"input": "ls"})
         if mode == "responses":
             reference = first["instructions"]
             function = first["tools"][0]
@@ -177,14 +178,16 @@ def test_extensions(h, send, take, inject, response):
                 "[DONE]",
             )
         assert function["name"] == "halo_command"
-        assert "[tool] ls [PATH]" in reference and "[skill] /retry" in reference
-        assert "[skill] shutdown" in reference and "[skill] run PATH" in reference
+        assert "HaloOS guest" in reference and "call halo_command with ls" in reference
+        assert "read-only" in function["description"]
         assert h.host_busy() and not take(h)
         h.host_pump_storage()
         follow = request()
         assert follow["tool_choice"] == "none"
         result = follow["input"][-1] if mode == "responses" else follow["messages"][-1]
-        assert "version.hpx\n" in result.get("output", result.get("content", ""))
+        output = result.get("output", result.get("content", ""))
+        assert output.startswith("Directory: /sys/bin (no mounted data disk)\n")
+        assert "version.hpx\n" in output
         assert result.get("call_id", result.get("tool_call_id")) == "call_command"
         h.host_input(None, 0)
         h.host_poll()

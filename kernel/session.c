@@ -215,11 +215,11 @@ static const Shortcut shortcuts[] = {
     {"retry", "", "重试最近一次失败或取消的问题或摘要",
      "问题在原位置重试，不新增一轮。成功的请求无需重试。"},
     {"skill", "来源 名称", "启用技能，或用 /skill off 关闭",
-     "来源用 builtin 或 custom。每个会话可启用一种技能。\n示例：/skill builtin commands"},
+     "来源用 builtin 或 custom。用 /skill auto 恢复默认内置指导。\n示例：/skill builtin commands"},
     {"skills", "", "查看内置和自定义技能",
      "列出当前选择以及 ISO 和主数据盘可用的技能，用 PgUp/PgDn 翻页，Esc 返回。"},
     {"tool", "来源 名称", "启用模型工具，或用 /tool off 关闭",
-     "来源用 builtin 或 custom。每个会话可启用一个工具。\n示例：/tool builtin halo_command"},
+     "来源用 builtin 或 custom。用 /tool auto 恢复默认只读工具。\n示例：/tool builtin halo_command"},
     {"tools", "", "查看内置和自定义模型工具",
      "列出当前选择以及 ISO 和主数据盘可用的模型工具，用 PgUp/PgDn 翻页，Esc 返回。"},
 };
@@ -313,9 +313,9 @@ static bool slash(const char *s) {
     }
     if (strcmp(item->name, "help") && !!*args != !!*item->argument) {
         if (!strcmp(item->name, "skill"))
-            status("用法 /skill builtin|custom NAME 或 /skill off");
+            status("用法 /skill builtin|custom NAME 或 /skill auto|off");
         else if (!strcmp(item->name, "tool"))
-            status("用法 /tool builtin|custom NAME 或 /tool off");
+            status("用法 /tool builtin|custom NAME 或 /tool auto|off");
         else
             status(*item->argument ? "请输入 /remember 内容" : "这条指令没有参数");
         return false;
