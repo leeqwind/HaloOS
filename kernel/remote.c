@@ -24,15 +24,42 @@ static bool eof;
 static char failure[160], peer[64];
 static uintptr_t generation;
 static u64 activity;
-enum { MAX_RETRIES = 5, TICKS_PER_SECOND = 100, DNS_CONNECT_TIMEOUT = 8 * TICKS_PER_SECOND };
+enum {
+    MAX_RETRIES = 5,
+    TICKS_PER_SECOND = 100,
+    CONNECT_STAGGER = TICKS_PER_SECOND / 4,
+    DNS_CONNECT_TIMEOUT = 8 * TICKS_PER_SECOND,
+    REQUEST_TIMEOUT = 120 * TICKS_PER_SECOND
+};
+typedef struct {
+    struct tcp_pcb *pcb;
+    ip_addr_t address;
+    u64 started_at;
+} Connection;
 static unsigned retries;
 static u64 retry_at;
-static ip_addr_t primary, peer_address, tried[MAX_RETRIES + 1];
-static unsigned tried_count;
-static bool numeric_endpoint, have_peer, more_peers;
+static Connection connecting[2];
+static ip_addr_t primary, addresses[DNS_ANSWER_LIMIT], failed_address;
+static unsigned address_count, next_address;
+static u64 next_connect, refresh_started_at;
+static const char *connect_failure;
+static bool numeric_endpoint, dns_refreshed, dns_refresh_pending;
 static char working_host[sizeof url.host];
 static unsigned working_port;
 static ip_addr_t working_address;
+static void format_peer(const ip_addr_t *ip) {
+    char address[IP6ADDR_STRLEN_MAX];
+    bool v6 = IP_IS_V6(ip);
+    char *formatted = v6 ? ip6addr_ntoa_r(ip_2_ip6(ip), address, sizeof address)
+                         : ip4addr_ntoa_r(ip_2_ip4(ip), address, sizeof address);
+    peer[0] = 0;
+    if (formatted) {
+        strcpy(peer, v6 ? "[" : "");
+        append(peer, sizeof peer, address);
+        append(peer, sizeof peer, v6 ? "]:" : ":");
+        format_uint(peer, sizeof peer, url.port);
+    }
+}
 static const char *phase(void) {
     switch (stage) {
     case RESOLVE:
@@ -116,22 +143,33 @@ static int entropy(void *ctx, u8 *out, size_t n) {
     }
     return 0;
 }
+static void abort_socket(struct tcp_pcb **socket_ptr) {
+    struct tcp_pcb *pcb = *socket_ptr;
+    if (pcb) {
+        *socket_ptr = NULL;
+        tcp_arg(pcb, NULL);
+        tcp_err(pcb, NULL);
+        tcp_recv(pcb, NULL);
+        tcp_abort(pcb);
+    }
+}
+static void close_candidates(void) {
+    for (unsigned i = 0; i < sizeof connecting / sizeof connecting[0]; i++)
+        abort_socket(&connecting[i].pcb);
+}
 static void close_attempt(void) {
     ++generation;
-    if (socket) {
-        tcp_arg(socket, NULL);
-        tcp_err(socket, NULL);
-        tcp_recv(socket, NULL);
-        tcp_abort(socket);
-        socket = NULL;
-    }
+    close_candidates();
+    abort_socket(&socket);
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&conf);
     mbedtls_ctr_drbg_free(&drbg);
     head = tail = sent = 0;
     eof = false;
     failure[0] = peer[0] = 0;
-    have_peer = more_peers = false;
+    address_count = next_address = 0;
+    dns_refreshed = dns_refresh_pending = false;
+    connect_failure = NULL;
     stage = IDLE;
 }
 static void finish(ReplyResult result, const char *why) {
@@ -148,11 +186,6 @@ static void finish(ReplyResult result, const char *why) {
 }
 static void connection_failed(const char *why) {
     char message[320] = "";
-    if (stage == CONNECT && have_peer && !numeric_endpoint && network_ready(netif_default)) {
-        tried[tried_count++] = peer_address;
-        if (!more_peers)
-            dns_forget_answer(url.host, &primary);
-    }
     reply_restart();
     if (retries == MAX_RETRIES) {
         strcpy(message, "连接失败，已自动重试 ");
@@ -250,52 +283,78 @@ static void error_cb(void *arg, err_t err) {
     socket = NULL;
     record_failure(network_error(err));
 }
+static void candidate_failed(Connection *candidate, const char *why) {
+    failed_address = candidate->address;
+    connect_failure = why;
+    next_connect = ticks;
+}
+static void candidate_error(void *arg, err_t err) {
+    Connection *candidate = arg;
+    candidate->pcb = NULL; // lwIP frees the failed PCB before calling the error handler.
+    candidate_failed(candidate, network_error(err));
+}
 static err_t connected(void *arg, struct tcp_pcb *p, err_t err) {
-    (void)arg;
-    (void)p;
-    if (err) {
-        record_failure(network_error(err));
-        return ERR_OK;
+    Connection *candidate = arg;
+    if (stage != CONNECT) {
+        // A second SYN-ACK can arrive in the same pass as the winner's.
+        abort_socket(&candidate->pcb);
+        return ERR_ABRT;
     }
+    if (err) {
+        candidate_failed(candidate, network_error(err));
+        abort_socket(&candidate->pcb);
+        return ERR_ABRT;
+    }
+    socket = p;
+    candidate->pcb = NULL;
+    tcp_arg(p, NULL);
+    tcp_err(p, error_cb);
+    tcp_recv(p, receive_cb);
+    format_peer(&candidate->address);
     if (!numeric_endpoint) {
         strcpy(working_host, url.host);
         working_port = url.port;
-        working_address = peer_address;
+        working_address = candidate->address;
     }
     activity = ticks;
     stage = url.tls ? TLS_START : SENDING;
     return ERR_OK;
 }
-static bool already_tried(const ip_addr_t *address) {
-    for (unsigned i = 0; i < tried_count; i++)
-        if (ip_addr_eq(&tried[i], address))
-            return true;
-    return false;
-}
-static void select_peer(const ip_addr_t *ip) {
+static void append_addresses(const ip_addr_t *ip) {
+    ip_addr_t answers[DNS_ANSWER_LIMIT];
+    unsigned count = 1;
+    answers[0] = *ip;
+    if (!numeric_endpoint)
+        count = dns_cached_answers(url.host, ip, answers);
+    for (unsigned i = 0; i < count && address_count < DNS_ANSWER_LIMIT; i++) {
+        unsigned j = 0;
+        while (j < address_count && !ip_addr_eq(&addresses[j], &answers[i]))
+            j++;
+        if (j == address_count)
+            addresses[address_count++] = answers[i];
+    }
     primary = *ip;
-    if (numeric_endpoint) {
-        peer_address = *ip;
+}
+static void try_address(Connection *candidate) {
+    candidate->address = addresses[next_address++];
+    candidate->started_at = ticks;
+    next_connect = ticks + CONNECT_STAGGER;
+    format_peer(&candidate->address);
+    char message[96] = "Connecting to ";
+    append(message, sizeof message, *peer ? peer : url.host);
+    status(message);
+    candidate->pcb = tcp_new_ip_type(IP_GET_TYPE(&candidate->address));
+    if (!candidate->pcb) {
+        candidate_failed(candidate, network_error(ERR_MEM));
         return;
     }
-    ip_addr_t answers[DNS_ANSWER_LIMIT];
-    unsigned count = dns_cached_answers(url.host, ip, answers);
-    unsigned chosen = count, available = 0;
-    bool prefer = working_port == url.port && !strcmp(working_host, url.host);
-    for (unsigned i = 0; i < count; i++) {
-        if (already_tried(&answers[i]))
-            continue;
-        available++;
-        if (chosen == count || (prefer && ip_addr_eq(&answers[i], &working_address)))
-            chosen = i;
+    tcp_arg(candidate->pcb, candidate);
+    tcp_err(candidate->pcb, candidate_error);
+    err_t err = tcp_connect(candidate->pcb, &candidate->address, (u16)url.port, connected);
+    if (err != ERR_OK) {
+        candidate_failed(candidate, network_error(err));
+        abort_socket(&candidate->pcb);
     }
-    if (!available) {
-        tried_count = 0;
-        available = count;
-        chosen = 0;
-    }
-    peer_address = answers[chosen];
-    more_peers = available > 1;
 }
 static void resolved(const char *name, const ip_addr_t *ip, void *arg) {
     (void)name;
@@ -305,34 +364,69 @@ static void resolved(const char *name, const ip_addr_t *ip, void *arg) {
         record_failure("no address returned");
         return;
     }
-    select_peer(ip);
-    ip = &peer_address;
-    stage = CONNECT;
-    bool v6 = IP_IS_V6(ip);
-    char address[IP6ADDR_STRLEN_MAX];
-    char *formatted = v6 ? ip6addr_ntoa_r(ip_2_ip6(ip), address, sizeof address)
-                         : ip4addr_ntoa_r(ip_2_ip4(ip), address, sizeof address);
-    if (formatted) {
-        strcpy(peer, v6 ? "[" : "");
-        append(peer, sizeof peer, address);
-        append(peer, sizeof peer, v6 ? "]:" : ":");
-        format_uint(peer, sizeof peer, url.port);
+    append_addresses(ip);
+    if (working_port == url.port && !strcmp(working_host, url.host)) {
+        for (unsigned i = 1; i < address_count; i++) {
+            if (ip_addr_eq(&addresses[i], &working_address)) {
+                ip_addr_t preferred = addresses[i];
+                memmove(addresses + 1, addresses, i * sizeof *addresses);
+                addresses[0] = preferred;
+                break;
+            }
+        }
     }
-    char message[96] = "Connecting to ";
-    append(message, sizeof message, *peer ? peer : url.host);
-    status(message);
-    socket = tcp_new_ip_type(IP_GET_TYPE(ip));
-    if (!socket) {
-        record_failure(network_error(ERR_MEM));
+    stage = CONNECT;
+    try_address(&connecting[0]);
+}
+static void refreshed(const char *name, const ip_addr_t *ip, void *arg) {
+    (void)name;
+    if ((uintptr_t)arg != generation || stage != CONNECT)
+        return;
+    dns_refresh_pending = false;
+    if (ip)
+        append_addresses(ip);
+}
+static void refresh_single_answer(void) {
+    dns_refreshed = dns_refresh_pending = true;
+    refresh_started_at = ticks;
+    dns_forget_answer(url.host, &primary);
+    ip_addr_t ip;
+    err_t err = network_lookup(url.host, false, &ip, refreshed, (void *)generation);
+    if (err != ERR_INPROGRESS)
+        refreshed(url.host, err == ERR_OK ? &ip : NULL, (void *)generation);
+}
+static void poll_connections(void) {
+    Connection *free_slot = NULL;
+    unsigned pending = 0;
+    unsigned timeout = numeric_endpoint ? REQUEST_TIMEOUT : DNS_CONNECT_TIMEOUT;
+    for (unsigned i = 0; i < sizeof connecting / sizeof connecting[0]; i++) {
+        Connection *candidate = &connecting[i];
+        if (candidate->pcb && ticks - candidate->started_at > timeout) {
+            candidate_failed(candidate, "timed out");
+            abort_socket(&candidate->pcb);
+        }
+        if (candidate->pcb)
+            pending++;
+        else
+            free_slot = candidate;
+    }
+    if (pending && ticks < next_connect)
+        return;
+    if (address_count == 1 && !numeric_endpoint && !dns_refreshed)
+        refresh_single_answer();
+    if (next_address < address_count) {
+        if (free_slot)
+            try_address(free_slot);
         return;
     }
-    have_peer = true;
-    tcp_err(socket, error_cb);
-    tcp_recv(socket, receive_cb);
-    activity = ticks;
-    err_t err = tcp_connect(socket, ip, (u16)url.port, connected);
-    if (err != ERR_OK)
-        record_failure(network_error(err));
+    if (pending || (dns_refresh_pending && ticks - refresh_started_at <= DNS_CONNECT_TIMEOUT))
+        return;
+    if (!numeric_endpoint)
+        dns_forget_answer(url.host, &primary);
+    if (connect_failure)
+        format_peer(&failed_address);
+    record_failure(connect_failure ? connect_failure : "no reachable address");
+    connection_failed(failure);
 }
 static int tls_setup(void) {
     if (!roots_ready) {
@@ -434,7 +528,7 @@ static bool remote_begin(void) {
     append(request, cap, body);
     heap_free(body);
     total = strlen(request);
-    retries = tried_count = 0;
+    retries = 0;
     start_attempt();
     return true;
 }
@@ -460,8 +554,14 @@ static void remote_poll(void) {
         connection_failed(failure);
         return;
     }
-    unsigned timeout = stage == CONNECT && !numeric_endpoint ? DNS_CONNECT_TIMEOUT : 12000;
-    if (ticks - activity > timeout) {
+    if (stage == CONNECT) {
+        poll_connections();
+        if (stage == CONNECT || stage == RETRY_WAIT || stage == IDLE)
+            return;
+    }
+    if (socket)
+        close_candidates();
+    if (ticks - activity > REQUEST_TIMEOUT) {
         record_failure("timed out");
         connection_failed(failure);
         return;

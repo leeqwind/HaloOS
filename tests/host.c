@@ -28,9 +28,17 @@ u64 first_frame_ms;
 static u32 pixels[1024 * 768];
 static struct netif network;
 struct netif *netif_default = &network;
-static struct tcp_pcb connection;
+typedef struct {
+    struct tcp_pcb pcb;
+    bool in_use;
+    tcp_connected_fn connected;
+} TestConnection;
+static TestConnection connections[2];
+static struct tcp_pcb *active_socket;
 static bool dns_failure, tcp_pending;
 static unsigned dns_scenario, dns_refreshes;
+static dns_found_callback pending_dns;
+static void *dns_arg;
 static u8 outgoing[131072];
 static size_t count;
 static __declspec(align(16)) u8 heap[16 * 1024 * 1024];
@@ -56,10 +64,17 @@ struct tm *mbedtls_platform_gmtime_r(const mbedtls_time_t *t, struct tm *out) {
     return gmtime_s(out, t) ? NULL : out;
 }
 struct tcp_pcb *tcp_new_ip_type(u8_t type) {
-    memset(&connection, 0, sizeof connection);
-    connection.snd_buf = 30000;
-    IP_SET_TYPE_VAL(connection.local_ip, type);
-    return &connection;
+    for (unsigned i = 0; i < sizeof connections / sizeof connections[0]; i++) {
+        TestConnection *slot = &connections[i];
+        if (!slot->in_use) {
+            memset(slot, 0, sizeof *slot);
+            slot->in_use = true;
+            slot->pcb.snd_buf = 30000;
+            IP_SET_TYPE_VAL(slot->pcb.local_ip, type);
+            return &slot->pcb;
+        }
+    }
+    return NULL;
 }
 void tcp_arg(struct tcp_pcb *p, void *arg) {
     p->callback_arg = arg;
@@ -69,9 +84,13 @@ void tcp_err(struct tcp_pcb *p, tcp_err_fn fn) {
 }
 void tcp_recv(struct tcp_pcb *p, tcp_recv_fn fn) {
     p->recv = fn;
+    if (fn)
+        active_socket = p;
 }
 void tcp_abort(struct tcp_pcb *p) {
-    (void)p;
+    if (active_socket == p)
+        active_socket = NULL;
+    ((TestConnection *)p)->in_use = false;
 }
 void tcp_recved(struct tcp_pcb *p, u16_t n) {
     (void)p;
@@ -81,14 +100,17 @@ err_t tcp_connect(struct tcp_pcb *p, const ip_addr_t *ip, u16_t port, tcp_connec
     if (IP_GET_TYPE(&p->local_ip) != IP_GET_TYPE(ip))
         return ERR_RTE;
     (void)port;
+    p->remote_ip = *ip;
+    ((TestConnection *)p)->connected = fn;
     ip_addr_t unreachable;
     IP_ADDR4(&unreachable, 192, 0, 2, 1);
     if (tcp_pending || (dns_scenario && ip_addr_eq(ip, &unreachable)))
         return ERR_OK;
-    return fn(NULL, p, ERR_OK);
+    return fn(p->callback_arg, p, ERR_OK);
 }
 err_t tcp_write(struct tcp_pcb *p, const void *data, u16_t n, u8_t flags) {
-    (void)p;
+    if (p != active_socket)
+        abort();
     (void)flags;
     if (count + n > sizeof outgoing)
         return ERR_MEM;
@@ -103,12 +125,15 @@ err_t tcp_output(struct tcp_pcb *p) {
 err_t dns_gethostbyname_addrtype(const char *name, ip_addr_t *ip, dns_found_callback cb, void *arg,
                                  u8_t type) {
     (void)name;
-    (void)cb;
-    (void)arg;
     if (dns_failure)
         return ERR_VAL;
     if (dns_scenario && type != LWIP_DNS_ADDRTYPE_IPV6) {
-        IP_ADDR4(ip, 192, 0, 2, dns_scenario == 2 && dns_refreshes ? 2 : 1);
+        if (dns_scenario == 2 && dns_refreshes) {
+            pending_dns = cb;
+            dns_arg = arg;
+            return ERR_INPROGRESS;
+        }
+        IP_ADDR4(ip, 192, 0, 2, 1);
         return ERR_OK;
     }
     ip_addr_set_loopback(type == LWIP_DNS_ADDRTYPE_IPV6, ip);
@@ -193,19 +218,55 @@ API void host_dns_scenario(unsigned scenario) {
     dns_scenario = scenario;
     dns_refreshes = 0;
 }
+API int host_replied_dns(void) {
+    if (!pending_dns)
+        return 0;
+    dns_found_callback cb = pending_dns;
+    pending_dns = NULL;
+    ip_addr_t ip;
+    IP_ADDR4(&ip, 192, 0, 2, 2);
+    cb("refresh.fixture.local", &ip, dns_arg);
+    return 1;
+}
 API void host_tcp_pending(int pending) {
     tcp_pending = pending != 0;
 }
 API void host_reset_connection(void) {
-    if (connection.errf)
-        connection.errf(connection.callback_arg, ERR_RST);
+    struct tcp_pcb *p = active_socket;
+    if (!p)
+        for (unsigned i = 0; i < sizeof connections / sizeof connections[0]; i++)
+            if (connections[i].in_use)
+                p = &connections[i].pcb;
+    if (p && p->errf) {
+        tcp_err_fn on_error = p->errf;
+        void *arg = p->callback_arg;
+        tcp_abort(p);
+        on_error(arg, ERR_RST);
+    }
+}
+API unsigned host_open_connections(void) {
+    unsigned count = 0;
+    for (unsigned i = 0; i < sizeof connections / sizeof connections[0]; i++)
+        count += connections[i].in_use;
+    return count;
+}
+API void host_connect_peer(unsigned last_octet) {
+    ip_addr_t ip;
+    IP_ADDR4(&ip, 192, 0, 2, last_octet);
+    for (unsigned i = 0; i < sizeof connections / sizeof connections[0]; i++) {
+        TestConnection *slot = &connections[i];
+        if (slot->in_use && ip_addr_eq(&slot->pcb.remote_ip, &ip)) {
+            slot->connected(slot->pcb.callback_arg, &slot->pcb, ERR_OK);
+            return;
+        }
+    }
 }
 API void host_input(const u8 *p, unsigned n) {
     struct pbuf b = {0};
     b.len = b.tot_len = (u16_t)n;
     b.payload = (void *)p;
-    if (connection.recv)
-        connection.recv(NULL, &connection, n ? &b : NULL, ERR_OK);
+    if (active_socket && active_socket->recv)
+        active_socket->recv(NULL, active_socket, n ? &b : NULL, ERR_OK);
 }
 API unsigned host_take(void *dst) {
     unsigned n = (unsigned)count;

@@ -394,13 +394,45 @@ def test_retries(h):
     h.host_dns_scenario(2)
     send(h, "chat refresh DNS")
     assert b"192.0.2.1:80" in h.host_status()
-    h.host_advance(801)
-    assert b"TCP connect: timed out" in h.host_status() and not take(h)
-    h.host_advance(100)
-    assert take(h).startswith(b"POST ")  # Stub supplies another address only after eviction.
+    h.host_advance(24)
+    assert not h.host_replied_dns()
+    h.host_poll()
+    assert h.host_open_connections() == 1 and not take(h)
+    assert h.host_replied_dns()  # A different answer arrives only after eviction.
+    h.host_poll()
+    assert take(h).startswith(b"POST ") and h.host_open_connections() == 1
     inject(h, response("chat"))
     h.host_poll()
     assert h.host_status() == b"Ready"
+
+    h.host_dns_scenario(2)
+    send(h, "chat cancel DNS")
+    h.host_advance(25)
+    send(h, "/stop")
+    assert h.host_replied_dns()
+    h.host_poll()
+    assert not h.host_busy() and not h.host_open_connections() and not take(h)
+
+    h.host_dns_scenario(1)
+    h.host_tcp_pending(1)
+    h.host_command(b"config endpoint http://race.fixture.local/v1")
+    send(h, "chat simultaneous TCP replies")
+    h.host_advance(25)
+    assert h.host_open_connections() == 2 and not take(h)
+    h.host_connect_peer(1)  # Primary can still win after backup TCP starts.
+    h.host_connect_peer(2)  # Backup completes in the same network poll.
+    h.host_poll()
+    assert h.host_open_connections() == 1 and take(h).count(b"POST ") == 1
+    inject(h, response("chat"))
+    h.host_poll()
+    assert h.host_status() == b"Ready" and not h.host_open_connections()
+
+    send(h, "chat cancel TCP race")
+    h.host_advance(25)
+    assert h.host_open_connections() == 2
+    send(h, "/stop")
+    assert not h.host_open_connections() and not take(h)
+    h.host_tcp_pending(0)
     h.host_dns_scenario(0)
     print("PASS: offline send, partial-stream rollback in both protocols, shell output preservation, "
           "five timed replays, manual retry in place and cancellation during backoff.")
@@ -580,11 +612,11 @@ def run():
         send(h, "chat TLS")
         if test_failover:
             assert b"192.0.2.1:443" in h.host_status()
-            h.host_advance(800)
-            assert not take(h) and b"Connecting" in h.host_status()
+            h.host_advance(24)
+            assert not take(h) and h.host_open_connections() == 1
             h.host_poll()
-            assert b"1/5" in h.host_status() and b"TCP connect: timed out" in h.host_status()
-            h.host_advance(100)
+            assert h.host_open_connections() == 1
+            assert h.host_status() == b"Verifying HTTPS peer..."
         incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
         server = ctx.wrap_bio(incoming, outgoing, server_side=True)
         done = False
