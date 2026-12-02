@@ -44,6 +44,8 @@ The profile stores the key in plaintext. Anyone who can read the VMDK can read i
 
 F1 switches between the two interfaces. They share the conversation and active reply, and each keeps its own unsent draft. Press Enter to send in chat, or use `chat` followed by the message in the shell. F2 switches between English and Pinyin input. In Pinyin mode, type a syllable, select a character with Space or 1–5, and page through candidates with the left and right arrows. Esc dismisses active composition or stops generation. PgUp/PgDn scroll through history. `clear` clears the console while preserving the conversation.
 
+Pinyin input uses Chinese punctuation in chat and in text passed to `chat` or `/remember`. For example, comma and period enter `，` and `。`. Backslash enters `、`, and quote keys alternate between opening and closing marks. Pressing punctuation during composition commits the first candidate on the current page, then inserts the mark. Shell syntax such as paths and API URLs keeps its ASCII punctuation.
+
 Type `/` to open the chat command list. Type to filter it, use the up and down arrows to select, Tab to complete, and Enter to execute. To send literal text beginning with a slash, such as `/data`, enter `//data`.
 
 | Command | Purpose |

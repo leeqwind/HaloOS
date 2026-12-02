@@ -196,6 +196,64 @@ def send(h, s):
     h.host_key(13)
 
 
+def check_pinyin_punctuation(h):
+    def type_keys(keys):
+        for key in keys:
+            h.host_key(ord(key))
+
+    def expect(text):
+        assert h.host_draft().decode() == text
+
+    def erase():
+        for _ in h.host_draft().decode():
+            h.host_key(8)
+        expect("")
+
+    h.host_key(129)  # Pinyin, from an empty chat draft.
+    # Real PS/2 keystrokes for n, i, comma, and Shift+slash.
+    for scan in (49, 177, 23, 151, 51, 179, 42, 53, 181, 170):
+        h.host_scan(scan)
+    expect("你，？")
+    type_keys('ni.()[]<>\\^_"!"')
+    expect("你，？你。（）【】《》、……——“！”")
+    h.host_key(8)
+    type_keys('"')
+    expect("你，？你。（）【】《》、……——“！”")
+    type_keys("qqq;")
+    expect("你，？你。（）【】《》、……——“！”qqq；")
+    erase()
+    type_keys("/he")
+    h.host_key(9)
+    expect("/help")
+    h.host_key(27)
+    type_keys("//?")
+    expect("//？")
+    erase()
+
+    h.host_key(128)  # CLI, then type a command in English.
+    h.host_key(129)
+    type_keys("config endpoint https")
+    h.host_key(129)
+    type_keys("://[::]:")
+    expect("config endpoint https://[::]:")
+    erase()
+    type_keys("/remember ni!")
+    expect("/remember 你！")
+    erase()
+    h.host_key(129)
+    type_keys("chat ")
+    h.host_key(129)
+    type_keys("hao?';'")
+    expect("chat 好？‘；’")
+    erase()
+    h.host_key(129)
+    type_keys(".(),?!")
+    expect(".(),?!")
+    erase()
+    h.host_key(128)
+    print("PASS: fullwidth Pinyin punctuation from PS/2 and text keys, shell syntax and slash commands.")
+
+
 def check_model_setup(h):
     """Drive the four real CLI commands and check the guide survives their output."""
 
@@ -470,6 +528,7 @@ def run():
     h.host_key(129)
     h.host_key(8)
     h.host_key(8)
+    check_pinyin_punctuation(h)
     check_model_setup(h)
     for i in range(10):
         if i == 4:

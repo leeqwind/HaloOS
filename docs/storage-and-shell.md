@@ -56,7 +56,7 @@ Run `edit "/data/demo/meeting notes.txt"`. A new file is created on first save. 
 | Normal | `i`, `a`, `o` | Insert before the cursor, append after it, or open a new line below |
 | Normal | `h j k l`, arrows, `0`, `$`, `gg`, `G` | Move left/down/up/right, to line start/end, or to the first/last line |
 | Normal | `x`, `dd`, `u` | Delete a character, delete a line, or undo the most recent edit |
-| Insert | F2, Enter, Backspace, Esc | Switch input method, insert a newline, delete backward, or return to normal mode. Esc first dismisses an active Pinyin composition. |
+| Insert | F2, Enter, Backspace, Esc | Switch between English and Pinyin with Chinese punctuation, insert a newline, delete backward, or return to normal mode. Esc first dismisses an active Pinyin composition. |
 | Normal | `:w`, `:wq`, `:q`, `:q!` followed by Enter | Save, save and exit, exit, or discard changes and exit |
 
 The editor accepts up to 64 KiB of UTF-8 text and preserves an existing UTF-8 BOM and LF/CRLF line endings. It compares the file on disk with the version it opened before saving. A concurrent change produces a conflict message and leaves the edit buffer intact.

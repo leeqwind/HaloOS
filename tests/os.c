@@ -407,8 +407,16 @@ static void editor_checks(void) {
     CHECK(!task_kill(editor));
     drain();
     CHECK(!tty_owner && !tty_foreground);
+    cmd("edit 标点.txt");
+    keys("i");
+    app_key(KEY_LANG);
+    keys("ni,\"!\"[.](?)^_\033:wq\r");
+    CHECK(!tty_owner);
+    const char punctuation[] = "你，“！”【。】（？）……——";
+    expect_contents("/data/项目/标点.txt", punctuation, sizeof punctuation - 1);
+    app_key(KEY_LANG);
     cmd("cd /data");
-    puts("PASS: edit.hpx, Pinyin/terminal, save conflicts, UTF-8, BOM/CRLF.");
+    puts("PASS: edit.hpx, Pinyin/fullwidth punctuation, save conflicts, UTF-8, BOM/CRLF.");
 }
 static void expect_settings(const char *url, const char *model, const char *key) {
     char text[900];

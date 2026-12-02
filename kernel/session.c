@@ -477,15 +477,19 @@ static void reset_comp(void) {
     composition[0] = 0;
     candidate_page = 0;
 }
-static void add_input(unsigned code) {
+static void add_text(const char *text) {
     if (tty_owner && terminal) {
-        tty_input(HALO_TEXT_KEY + code);
+        while (*text)
+            tty_input(HALO_TEXT_KEY + utf8_next(&text));
         return;
     }
+    if (strlen(input) + strlen(text) < sizeof input)
+        strcat(input, text);
+}
+static void add_input(unsigned code) {
     char b[5] = {0};
-    size_t n = utf8_put(b, code);
-    if (strlen(input) + n < sizeof input)
-        strcat(input, b);
+    utf8_put(b, code);
+    add_text(b);
 }
 static void pick(unsigned i) {
     const char *p = candidate_list();
@@ -497,9 +501,68 @@ static void pick(unsigned i) {
         reset_comp();
     }
 }
+static bool punctuation(unsigned key) {
+    return (key >= '!' && key <= '/') || (key >= ':' && key <= '@') ||
+           (key >= '[' && key <= '`') || (key >= '{' && key <= '~');
+}
+static bool fullwidth_punctuation(int key) {
+    if (tty_owner && terminal)
+        return true;
+    if ((key == '/' && !*input) || shortcut_typing())
+        return false;
+    if (!terminal)
+        return true;
+    const char *line = input;
+    while (*line == ' ')
+        line++;
+    // Shell paths, option flags, URLs and key values use their literal spelling.
+    return !strncmp(line, "chat ", 5) || !strncmp(line, "/remember ", 10) ||
+           !strncmp(line, "//", 2);
+}
+static unsigned chinese_quote(int key) {
+    unsigned opening = key == '"' ? 0x201c : 0x2018;
+    unsigned closing = opening + 1;
+    bool close = false;
+    if (tty_owner && terminal) {
+        static unsigned editor;
+        static unsigned quotes;
+        if (editor != tty_owner) {
+            editor = tty_owner;
+            quotes = 0;
+        }
+        unsigned bit = key == '"' ? 1 : 2;
+        close = (quotes & bit) != 0;
+        quotes ^= bit;
+    } else {
+        // Derive the quote direction from the current draft after a deletion or F1.
+        for (const char *p = input; *p;) {
+            unsigned c = utf8_next(&p);
+            if (c == opening || c == closing)
+                close = c == opening;
+        }
+    }
+    return close ? closing : opening;
+}
+static void add_chinese_punctuation(int key) {
+    switch (key) {
+    case '.': add_text("。"); break;
+    case '\\': add_text("、"); break;
+    case '[': add_text("【"); break;
+    case ']': add_text("】"); break;
+    case '<': add_text("《"); break;
+    case '>': add_text("》"); break;
+    case '$': add_text("￥"); break;
+    case '`': add_text("·"); break;
+    case '^': add_text("……"); break;
+    case '_': add_text("——"); break;
+    case '"':
+    case '\'': add_input(chinese_quote(key)); break;
+    default: add_input(key + 0xfee0); break;
+    }
+}
 static bool ime_key(int key) {
     if (*composition) {
-        if (key == KEY_RIGHT || key == '=') {
+        if (key == KEY_RIGHT) {
             const char *p = candidate_list();
             unsigned n = 0;
             while (*p) {
@@ -510,7 +573,7 @@ static bool ime_key(int key) {
                 candidate_page++;
             return true;
         }
-        if (key == KEY_LEFT || key == '-') {
+        if (key == KEY_LEFT) {
             if (candidate_page)
                 candidate_page--;
             return true;
@@ -523,6 +586,20 @@ static bool ime_key(int key) {
             pick(key - '1');
             return true;
         }
+    }
+    if (pinyin_on && punctuation(key)) {
+        if (*composition) {
+            if (*candidate_list())
+                pick(0);
+            else
+                add_text(composition);
+            reset_comp();
+        }
+        if (fullwidth_punctuation(key))
+            add_chinese_punctuation(key);
+        else
+            add_input(key);
+        return true;
     }
     if (pinyin_on && (tty_owner || !shortcut_typing()) && key >= 'a' && key <= 'z') {
         size_t n = strlen(composition);
