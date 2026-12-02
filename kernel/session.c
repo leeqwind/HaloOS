@@ -2,6 +2,7 @@
 #include "../sdk/halo.h"
 #include "netdiag.h"
 #include "context.h"
+#include "extensions.h"
 #include "console.h"
 #include "halo_version.h"
 #include "settings.h"
@@ -147,6 +148,10 @@ void reply_end(ReplyResult result, const char *detail) {
 static bool submit(const char *s, bool reuse_turn) {
     if (!*s || busy)
         return false;
+    if (extensions_pending()) {
+        status("正在读取扩展，请稍候");
+        return false;
+    }
     if (!settings_ready()) {
         status("Loading model settings; try again shortly");
         return false;
@@ -188,7 +193,7 @@ static bool submit(const char *s, bool reuse_turn) {
         status("正在整理历史摘要，完成后将发送问题");
     return true;
 }
-enum { VIEW_CHAT, VIEW_HELP, VIEW_CONTEXT };
+enum { VIEW_CHAT, VIEW_HELP, VIEW_CONTEXT, VIEW_EXTENSIONS };
 static int view;
 unsigned shortcut_index, panel_scroll;
 static bool selected_by_arrow;
@@ -201,6 +206,10 @@ static const Shortcut shortcuts[] = {
     {"new", "", "开始新对话，清空记录、固定信息和摘要"},
     {"stop", "", "停止正在生成的回答或摘要"},
     {"retry", "", "重试最近一次失败或取消的问题或摘要"},
+    {"skill", "来源 名称", "启用技能，或用 /skill off 关闭"},
+    {"skills", "", "查看内置和自定义技能"},
+    {"tool", "来源 名称", "启用模型工具，或用 /tool off 关闭"},
+    {"tools", "", "查看内置和自定义模型工具"},
 };
 #define SHORTCUT_COUNT (sizeof shortcuts / sizeof shortcuts[0])
 bool shortcut_typing(void) {
@@ -220,6 +229,8 @@ const char *session_panel(void) {
     static char text[CONTEXT_NOTE_SIZE + SUMMARY_SIZE + 1024];
     if (view == VIEW_CHAT)
         return NULL;
+    if (view == VIEW_EXTENSIONS)
+        return extensions_panel();
     if (view == VIEW_CONTEXT) {
         context_describe(text, sizeof text);
         return text;
@@ -269,7 +280,12 @@ static bool slash(const char *s) {
         return false;
     }
     if (!!*args != !!*item->argument) {
-        status(*item->argument ? "请输入 /remember 内容" : "这条指令没有参数");
+        if (!strcmp(item->name, "skill"))
+            status("用法 /skill builtin|custom NAME 或 /skill off");
+        else if (!strcmp(item->name, "tool"))
+            status("用法 /tool builtin|custom NAME 或 /tool off");
+        else
+            status(*item->argument ? "请输入 /remember 内容" : "这条指令没有参数");
         return false;
     }
     const char *name = item->name;
@@ -291,6 +307,19 @@ static bool slash(const char *s) {
         status("生成中，可用 /stop 停止后再操作");
         return false;
     }
+    if (!strcmp(name, "skills") || !strcmp(name, "tools")) {
+        ExtensionKind kind = *name == 's' ? EXT_SKILL : EXT_TOOL;
+        if (!extensions_request(kind, NULL))
+            return false;
+        view = VIEW_EXTENSIONS;
+        return true;
+    }
+    if (!strcmp(name, "skill") || !strcmp(name, "tool"))
+        return extensions_request(*name == 's' ? EXT_SKILL : EXT_TOOL, args);
+    if (extensions_pending()) {
+        status("正在读取扩展，请稍候");
+        return false;
+    }
     if (!strcmp(name, "remember")) {
         if (!context_remember(args)) {
             status("固定信息最多 2047 个 UTF-8 字节");
@@ -306,6 +335,7 @@ static bool slash(const char *s) {
     }
     if (!strcmp(name, "new")) {
         context_clear();
+        extensions_clear();
         memset(history, 0, sizeof history);
         message_count = scroll_rows = 0;
         retry_manual_summary = false;

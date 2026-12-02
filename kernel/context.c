@@ -1,4 +1,5 @@
 #include "context.h"
+#include "extensions.h"
 #include "session.h"
 
 enum { TURN_LIMIT = MAX_MESSAGES / 2, RECENT_TURNS = 4 };
@@ -28,14 +29,15 @@ void context_record(const char *question, const char *answer) {
     count++;
 }
 bool context_plan(const char *prompt, bool manual) {
+    size_t prompt_bytes = strlen(prompt) + strlen(extensions_skill());
     if (!count ||
-        (!manual && count < TURN_LIMIT && context_bytes() + strlen(prompt) <= CONTEXT_BUDGET))
+        (!manual && count < TURN_LIMIT && context_bytes() + prompt_bytes <= CONTEXT_BUDGET))
         return false;
     // Preserve up to four recent turns. Manual compression also works on short sessions.
     unsigned keep = manual && count / 2 < RECENT_TURNS ? count / 2 : RECENT_TURNS;
     if (keep >= count)
         keep = count - 1;
-    size_t retained = SUMMARY_SIZE + strlen(notes) + strlen(prompt);
+    size_t retained = SUMMARY_SIZE + strlen(notes) + prompt_bytes;
     unsigned oldest = count;
     while (oldest && count - oldest < keep && retained + turn_bytes(oldest - 1) <= CONTEXT_BUDGET)
         retained += turn_bytes(--oldest);
@@ -155,6 +157,68 @@ static void quote(char **out, const char *s) {
     *p++ = '"';
     *out = p;
 }
+static void emit_tool(char **out, const AgentTool *tool, bool followup) {
+    if (responses) {
+        emit(out, ",\"parallel_tool_calls\":false,\"include\":[\"reasoning.encrypted_content\"]");
+        emit(out, ",\"tools\":[{\"type\":\"function\",\"name\":");
+    } else {
+        emit(out, ",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":");
+    }
+    quote(out, tool->name);
+    emit(out, ",\"description\":");
+    quote(out, tool->description);
+    emit(out, ",\"parameters\":{\"type\":\"object\",\"additionalProperties\":false,");
+    if (tool->takes_input)
+        emit(out, "\"properties\":{\"input\":{\"type\":\"string\"}},\"required\":[\"input\"]}");
+    else
+        emit(out, "\"properties\":{},\"required\":[]}");
+    emit(out, responses ? "}]" : "}}]");
+    if (followup)
+        emit(out, ",\"tool_choice\":\"none\"");
+}
+static void emit_exchange(char **out, const ToolExchange *exchange) {
+    const ToolCall *call = &exchange->call;
+    if (responses) {
+        if (*call->reasoning) {
+            emit(out, ",");
+            emit(out, call->reasoning);
+        }
+        if (*exchange->assistant_text) {
+            emit(out, ",{\"role\":\"assistant\",\"content\":");
+            quote(out, exchange->assistant_text);
+            emit(out, "}");
+        }
+        emit(out, ",{\"type\":\"function_call\",\"call_id\":");
+        quote(out, call->id);
+        emit(out, ",\"name\":");
+        quote(out, call->name);
+        emit(out, ",\"arguments\":");
+        quote(out, call->arguments);
+        emit(out, "},{\"type\":\"function_call_output\",\"call_id\":");
+        quote(out, call->id);
+        emit(out, ",\"output\":");
+        quote(out, exchange->result);
+        emit(out, "}");
+    } else {
+        emit(out, ",{\"role\":\"assistant\",\"content\":");
+        quote(out, exchange->assistant_text);
+        if (*call->reasoning) {
+            emit(out, ",\"reasoning_content\":");
+            quote(out, call->reasoning);
+        }
+        emit(out, ",\"tool_calls\":[{\"type\":\"function\",\"id\":");
+        quote(out, call->id);
+        emit(out, ",\"function\":{\"name\":");
+        quote(out, call->name);
+        emit(out, ",\"arguments\":");
+        quote(out, call->arguments);
+        emit(out, "}}]},{\"role\":\"tool\",\"tool_call_id\":");
+        quote(out, call->id);
+        emit(out, ",\"content\":");
+        quote(out, exchange->result);
+        emit(out, "}");
+    }
+}
 char *make_request(void) {
     static const char task[] =
         "将已有摘要和以下较早的对话合并为一份简洁的交接笔记，沿用对话语言。"
@@ -163,9 +227,12 @@ char *make_request(void) {
         "输出尽量少于 500 个汉字或 350 个英文词，且小于 3000 个 UTF-8 字节。";
     ApiMessage messages[MAX_MESSAGES + 4];
     char background[CONTEXT_NOTE_SIZE + SUMMARY_SIZE + 160] = "";
+    const char *instructions = batch ? task : extensions_skill();
+    const AgentTool *tool = batch ? NULL : extensions_tool();
+    const ToolExchange *exchange = tool ? extensions_exchange() : NULL;
     unsigned n = 0;
-    if (batch && !responses)
-        messages[n++] = (ApiMessage){"system", task};
+    if (*instructions && !responses)
+        messages[n++] = (ApiMessage){"system", instructions};
     if (!batch && *notes) {
         append(background, sizeof background, "用户固定的会话信息：\n");
         append(background, sizeof background, notes);
@@ -186,18 +253,26 @@ char *make_request(void) {
         messages[n++] = (ApiMessage){"user", "请输出更新后的历史摘要。"};
     else if (busy && message_count >= 2)
         messages[n++] = (ApiMessage){"user", history[message_count - 2].text};
-    size_t cap = 256 + 6 * (strlen(model_name) + (batch && responses ? strlen(task) : 0));
+    size_t cap = 256 + 6 * (strlen(model_name) + (responses ? strlen(instructions) : 0));
     for (unsigned i = 0; i < n; i++)
         cap += 48 + 6 * strlen(messages[i].text);
+    if (tool)
+        cap += 512 + 6 * (strlen(tool->name) + strlen(tool->description));
+    if (exchange) {
+        const ToolCall *call = &exchange->call;
+        cap += 384 + 6 * (2 * strlen(call->id) + strlen(call->name) + strlen(call->arguments) +
+                          strlen(call->reasoning) + strlen(exchange->assistant_text) +
+                          strlen(exchange->result));
+    }
     char *body = heap_alloc(cap);
     if (!body)
         return NULL;
     char *p = body;
     emit(&p, "{\"model\":");
     quote(&p, model_name);
-    if (batch && responses) {
+    if (*instructions && responses) {
         emit(&p, ",\"instructions\":");
-        quote(&p, task);
+        quote(&p, instructions);
     }
     emit(&p, responses ? ",\"stream\":true,\"store\":false,\"input\":["
                        : ",\"stream\":true,\"messages\":[");
@@ -210,7 +285,12 @@ char *make_request(void) {
         quote(&p, messages[i].text);
         *p++ = '}';
     }
-    emit(&p, "]}");
+    if (exchange)
+        emit_exchange(&p, exchange);
+    emit(&p, "]");
+    if (tool)
+        emit_tool(&p, tool, exchange != NULL);
+    emit(&p, "}");
     *p = 0;
     return body;
 }

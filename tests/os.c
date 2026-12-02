@@ -5,6 +5,7 @@
 #include "netdiag.h"
 #include "power.h"
 #include "session.h"
+#include "extensions.h"
 #include "settings.h"
 #include <stdio.h>
 
@@ -330,6 +331,65 @@ static void expect_contents(const char *path, const void *buf, unsigned size) {
     CHECK(fs_transfer(&shell_fs, fd, copy, size, false) == (int)size && !memcmp(copy, buf, size));
     CHECK(!fs_close(&shell_fs, fd));
     free(copy);
+}
+static void extension_file(const char *path, const char *text) {
+    int fd = fs_open(&shell_fs, path, H_TRUNCATE, false);
+    CHECK(fd >= 0);
+    unsigned n = (unsigned)strlen(text);
+    CHECK(fs_transfer(&shell_fs, fd, (void *)text, n, true) == (int)n);
+    CHECK(!fs_close(&shell_fs, fd));
+}
+static void extension_command(const char *line) {
+    cmd(line);
+    for (unsigned i = 0; i < 200 && extensions_pending(); i++)
+        poll();
+    CHECK(!extensions_pending());
+}
+static void extension_checks(void) {
+    const char *folders[] = {"/data/HaloOS/skills", "/data/HaloOS/skills/explain",
+                             "/data/HaloOS/tools", "/data/HaloOS/tools/catalog"};
+    for (unsigned i = 0; i < sizeof folders / sizeof folders[0]; i++)
+        CHECK(!fs_mkdir(&shell_fs, folders[i]));
+    extension_file("/data/HaloOS/skills/explain/SKILL.md",
+                   "\xef\xbb\xbf" "Use the custom on-disk instructions.");
+    const char *manifest = "/data/HaloOS/tools/catalog/TOOL.cfg";
+    extension_file(manifest, "mode=lookup\r\ndescription=Look up a project.\r\n");
+    extension_file("/data/HaloOS/tools/catalog/DATA.txt", "项目\tHaloOS\r\n版本\t测试\r\n");
+
+    extension_command("/skills");
+    CHECK(strstr(session_panel(), "内置") && strstr(session_panel(), "自定义") &&
+          strstr(session_panel(), "explain"));
+    extension_command("/skill builtin explain");
+    CHECK(strstr(extensions_skill(), "解释"));
+    extension_command("/skill custom explain");
+    CHECK(!strcmp(extensions_skill(), "Use the custom on-disk instructions."));
+    extension_command("/skills");
+    CHECK(strstr(session_panel(), "custom explain"));
+    extension_command("/tools");
+    CHECK(strstr(session_panel(), "catalog") && strstr(session_panel(), "halo_version"));
+    extension_command("/tool custom catalog");
+    const AgentTool *tool = extensions_tool();
+    CHECK(tool && !strcmp(tool->name, "catalog") && tool->takes_input);
+    char *body = make_request();
+    CHECK(body && strstr(body, "Use the custom on-disk instructions.") &&
+          strstr(body, "Look up a project."));
+    heap_free(body);
+
+    static ToolCall call = {.name = "catalog", .arguments = "{\"input\":\"项目\"}"};
+    char result[EXT_RESULT];
+    CHECK(extensions_execute(&call, result) && !strcmp(result, "HaloOS"));
+    strcpy(call.arguments, "{\"input\":\"项目\",\"path\":\"/data/HaloOS/model.cfg\"}");
+    CHECK(!extensions_execute(&call, result));
+    extension_command("/tool custom ../model");
+    CHECK(strstr(info, "用法") && extensions_tool() == tool);
+
+    extension_file(manifest, "mode=search\ndescription=Search the catalog.\n");
+    extension_command("/tool custom catalog");
+    strcpy(call.arguments, "{\"input\":\"Halo\"}");
+    CHECK(extensions_execute(&call, result) && !strcmp(result, "项目\tHaloOS\n"));
+    extension_command("/new");
+    CHECK(!*extensions_skill() && !extensions_tool());
+    puts("PASS: custom skill and both custom tool modes loaded from FAT32, catalog provenance, and argument validation.");
 }
 static void keys(const char *ascii) {
     while (*ascii) {
@@ -826,6 +886,7 @@ int main(int argc, char **argv) {
         external_tool_checks();
         copy_checks();
         editor_checks();
+        extension_checks();
         process_checks();
         unsigned synced_before = flushes;
         CHECK(os_command("write power-save.txt pending"));
@@ -876,8 +937,16 @@ int main(int argc, char **argv) {
         CHECK(!strcmp(model_name, "初始模型") && !strcmp(api_key, "initial-test-value"));
         cmd("config");
         CHECK(!strcmp(info, "Model settings saved to /data/HaloOS/model.cfg"));
+        unsigned first_line = console_count;
         filecmd("ls /data/HaloOS", 0);
-        CHECK(!strcmp(console_lines[(console_count - 1) % CONSOLE_LINES], "model.cfg"));
+        bool listed_profile = false;
+        for (unsigned i = first_line; i < console_count; i++)
+            listed_profile |= !strcmp(console_lines[i % CONSOLE_LINES], "model.cfg");
+        CHECK(listed_profile);
+        CHECK(!*extensions_skill() && !extensions_tool());
+        extension_command("/tool custom catalog");
+        CHECK(extensions_tool() && !strcmp(extensions_tool()->name, "catalog"));
+        extension_command("/tool off");
         // A reader holds the committed file open. A failed replace must preserve its contents.
         FIL reader;
         CHECK(f_open(&reader, "/HaloOS/model.cfg", FA_READ) == FR_OK);

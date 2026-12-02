@@ -1,4 +1,5 @@
 #include "process.h"
+#include "extensions.h"
 #include "session.h"
 #include "power.h"
 #include "settings.h"
@@ -282,6 +283,8 @@ static void work(void) {
         if (!power_pending() && !shell_pid)
             start_shell();
         settings_writeback();
+        if (!power_pending())
+            extensions_worker();
         auto_sync();
         if (power_pending() && !stop_tasks && ticks >= drain_deadline) {
             if (fs_flush_handles() < 0)

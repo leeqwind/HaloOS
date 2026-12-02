@@ -58,6 +58,7 @@ void fixture_shell(void) {
     fixture_drain();
 }
 #ifdef FIXTURE_NET
+void extensions_worker(void) {}
 size_t conventional_bytes;
 u64 first_frame_ms;
 bool bios_boot, busy;

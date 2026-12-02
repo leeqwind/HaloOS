@@ -52,6 +52,7 @@ def compile_fixture():
             "errors",
             "console",
             "session",
+            "extensions",
             "settings",
             "context",
             "wire",

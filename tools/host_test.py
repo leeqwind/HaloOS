@@ -13,6 +13,7 @@ from verify_iso import verify
 
 import build
 from context_test import test_context
+from extensions_test import test_extensions
 
 ROOT, B = build.ROOT, build.BUILD
 T = B / "test"
@@ -89,6 +90,7 @@ def harness():
                 "keyboard",
                 "console",
                 "session",
+                "extensions",
                 "command_display",
                 "context",
                 "ui",
@@ -736,6 +738,7 @@ def run():
     h.host_ipv6_only(0)
     test_context(h, send, take)
     test_retries(h)
+    test_extensions(h, send, take, inject, response)
 
 
 if __name__ == "__main__":

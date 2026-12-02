@@ -7,8 +7,9 @@ HaloOS is an x86_64 operating system built for conversations with large language
 | Component | Current implementation |
 | --- | --- |
 | Boot environment | VMware Workstation 17, with UEFI and legacy BIOS on the same ISO |
-| Image size | The complete 1.6.0 ISO is 7,333,888 bytes (about 6.99 MiB). Image verification enforces a 32 MiB limit. |
+| Image size | The complete 1.7.0 ISO is 7,346,176 bytes (about 7.01 MiB). Image verification enforces a 32 MiB limit. |
 | Model protocols | Responses and Chat Completions, both with streaming text, cancellation, and shared conversation context |
+| Conversation extensions | Built-in and disk-backed custom skills and model tools |
 | Storage and extensions | Optional IDE or SATA data disks, FAT32 persistence, and independently executable HPX command-line programs |
 
 ## From source to your first conversation
@@ -42,6 +43,7 @@ With a writable FAT32 primary data volume, HaloOS automatically saves model sett
 | --- | --- |
 | [VMware setup and power](docs/vmware.md) | Create the VM, choose firmware, attach the ISO and network adapter, and shut down cleanly |
 | [Model configuration and chat](docs/chat.md) | Connect an endpoint, manage credentials, use Pinyin and slash commands, and control context compression |
+| [Skills and model tools](docs/extensions.md) | Enable built-in extensions and write custom instructions, lookups, and text searches |
 | [Shell, storage, and editor](docs/storage-and-shell.md) | Initialize data disks, copy across volumes, edit with Vim-style commands, and manage jobs |
 | [Networking and diagnostics](docs/networking.md) | Configure IPv4 and IPv6, inspect DNS and HTTPS, and diagnose connection failures |
 | [System architecture](docs/architecture.md) | Follow the firmware handoff, Ring 3 processes, model requests, and disk I/O |

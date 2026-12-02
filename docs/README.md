@@ -13,6 +13,7 @@
 | Task | Guide |
 | --- | --- |
 | Find `model.cfg`, restore authentication, pin conversation background, or retry a message | [Model configuration and conversations](chat.md) |
+| Enable built-in capabilities or write custom skills and model tools | [Skills and model tools](extensions.md) |
 | Use a second disk, read a file after reboot, save an edit, or stop a background job | [Shell, storage, and editor](storage-and-shell.md) |
 | Isolate an address assignment, DNS, TCP port, TLS validation, or API authentication issue | [Networking and diagnostics](networking.md) |
 

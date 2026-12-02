@@ -55,12 +55,13 @@ Type `/` to open the chat command list. Type to filter it, use the up and down a
 | `/compact` | Ask the active model to summarize older complete turns and merge the previous summary. |
 | `/stop` | Cancel the active reply or summary, including a scheduled retry. |
 | `/retry` | Retry the most recent failed or cancelled question or manual summary. A question keeps its place in the conversation. |
-| `/new` | Clear turns, pins, and summary and start a new conversation with the active model settings. |
+| `/skills`, `/tools` | List and locate built-in or custom skills and model tools. [Extension commands](extensions.md) |
+| `/new` | Clear turns, pins, summary, and extension selections while keeping the active model settings. |
 
 If a connection drops during a reply or summary, HaloOS discards the incomplete text and resends the same request after a delay. The status line shows the retry number and wait time. After five unsuccessful retries, enter `/retry` in chat or the shell to try again. [Network retry conditions](networking.md)
 
 ## How context compression works
 
-The display retains up to 24 recent turns. Each reply has a 16 KiB text buffer. Only successfully completed turns with answer text enter subsequent requests. Before sending, HaloOS requests a summary if there are already 24 verbatim turns or if the pins, summary, turns, and new prompt together exceed 32 KiB of UTF-8 text. The server applies its own token limits independently of this byte budget.
+The display retains up to 24 recent turns. Each reply has a 16 KiB text buffer. Only successfully completed turns with answer text enter subsequent requests. Before sending, HaloOS requests a summary if there are already 24 verbatim turns or if the pins, summary, turns, enabled skill, and new prompt together exceed 32 KiB of UTF-8 text. The server applies its own token limits independently of this byte budget.
 
 Automatic compression tries to retain the four newest turns verbatim and keeps fewer when space is tight. Summaries are limited to 3 KiB and pinned information to 2,047 bytes. Use `/remember` for names, paths, or constraints that must survive summarization exactly. A successful summary is followed by the original question. Cancellation, an empty summary, or an oversized summary preserves the original turns and previous summary. Settings can persist on disk. The conversation, pins, and summary are cleared on reboot.

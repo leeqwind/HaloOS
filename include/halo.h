@@ -51,7 +51,7 @@ void reply_restart(void);
 typedef enum { REPLY_FAILED, REPLY_COMPLETE, REPLY_RETRIES_EXHAUSTED } ReplyResult;
 void reply_end(ReplyResult result, const char *detail);
 char *make_request(void);
-int json_event(const char *data, bool response_mode, char *out, size_t cap);
+int json_event(const char *data, bool response_mode, bool tools, char *out, size_t cap);
 void append(char *dst, size_t cap, const char *s);
 void format_uint(char *dst, size_t cap, u64 n);
 unsigned utf8_next(const char **p);

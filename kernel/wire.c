@@ -1,4 +1,6 @@
 #include "wire.h"
+#include "context.h"
+#include "extensions.h"
 #include "netaddr.h"
 static char line[256 * 1024], event[256 * 1024], delta[32768], detail[256];
 static size_t line_len, event_len, header_bytes;
@@ -19,6 +21,7 @@ void wire_reset(void) {
     chunk_state = CHUNK_SIZE;
     chunk_left = chunk_pos = 0;
     detail[0] = 0;
+    json_tool_reset();
 }
 static int fail(const char *s) {
     detail[0] = 0;
@@ -120,7 +123,8 @@ static int sse_byte(u8 ch) {
     if (!line_len && event_len) {
         event[event_len - 1] = 0;
         event_len = 0;
-        int r = json_event(event, responses, delta, sizeof delta);
+        bool tools = extensions_tool() && !extensions_exchange() && !context_is_compacting();
+        int r = json_event(event, responses, tools, delta, sizeof delta);
         if (r == 1) {
             reply_delta(delta);
             return 0;
@@ -129,6 +133,10 @@ static int sse_byte(u8 ch) {
             return fail(delta);
         if (r == -2)
             return fail("Malformed JSON stream");
+        if (r == JSON_TOOL_ERROR)
+            return fail("Invalid or unexpected local tool call");
+        if (r == JSON_TOOL)
+            return WIRE_TOOL;
         return r == 2;
     }
     if (!strncmp(line, "data:", 5)) {

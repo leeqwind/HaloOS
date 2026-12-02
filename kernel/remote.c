@@ -1,4 +1,8 @@
 #include "dns_answers.h"
+#include "console.h"
+#include "context.h"
+#include "extensions.h"
+#include "session.h"
 #include "wire.h"
 #include "netaddr.h"
 #include <intrin.h>
@@ -172,7 +176,7 @@ static void close_attempt(void) {
     connect_failure = NULL;
     stage = IDLE;
 }
-static void finish(ReplyResult result, const char *why) {
+static void close_request(void) {
     close_attempt();
     if (request) {
         volatile char *p = request;
@@ -182,6 +186,10 @@ static void finish(ReplyResult result, const char *why) {
         request = NULL;
     }
     total = 0;
+}
+static void finish(ReplyResult result, const char *why) {
+    close_request();
+    extensions_clear_exchange();
     reply_end(result, why);
 }
 static void connection_failed(const char *why) {
@@ -485,7 +493,7 @@ static void start_attempt(void) {
         record_failure(e == ERR_VAL ? "no DNS server configured" : network_error(e));
     }
 }
-static bool remote_begin(void) {
+static bool begin_request(void) {
     if (stage != IDLE)
         return false;
     if (!parse_endpoint(endpoint, responses, &url)) {
@@ -531,6 +539,29 @@ static bool remote_begin(void) {
     retries = 0;
     start_attempt();
     return true;
+}
+static bool remote_begin(void) {
+    if (stage != IDLE)
+        return false;
+    extensions_clear_exchange();
+    return begin_request();
+}
+static void run_tool(void) {
+    const ToolCall *call = json_tool_call();
+    if (!busy || message_count < 2 || context_is_compacting() ||
+        !extensions_record_exchange(call, history[message_count - 1].text)) {
+        finish(REPLY_FAILED, "Tool is not enabled or received invalid arguments");
+        return;
+    }
+    char message[128] = "已调用工具 ";
+    append(message, sizeof message, call->name);
+    reply_restart();
+    console_line(message);
+    close_request();
+    if (begin_request())
+        status(message);
+    else
+        finish(REPLY_FAILED, info);
 }
 static bool would_block(int r) {
     return r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE;
@@ -630,6 +661,8 @@ static void remote_poll(void) {
             if (result) {
                 if (result == WIRE_INTERRUPTED)
                     connection_failed(wire_detail());
+                else if (result == WIRE_TOOL)
+                    run_tool();
                 else
                     finish(result > 0 ? REPLY_COMPLETE : REPLY_FAILED,
                            result > 0 ? "Ready" : wire_detail());
