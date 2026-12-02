@@ -198,19 +198,32 @@ static int view;
 unsigned shortcut_index, panel_scroll;
 static bool selected_by_arrow;
 static const Shortcut shortcuts[] = {
-    {"help", "", "查看对话指令"},
-    {"context", "", "查看固定信息、历史摘要和上下文用量"},
-    {"remember", "内容", "将信息原样保留在本次对话"},
-    {"forget", "", "清除固定信息"},
-    {"compact", "", "请当前模型压缩较早的对话"},
-    {"new", "", "开始新对话，清空记录、固定信息和摘要"},
-    {"stop", "", "停止正在生成的回答或摘要"},
-    {"retry", "", "重试最近一次失败或取消的问题或摘要"},
-    {"skill", "来源 名称", "启用技能，或用 /skill off 关闭"},
-    {"skills", "", "查看内置和自定义技能"},
-    {"tool", "来源 名称", "启用模型工具，或用 /tool off 关闭"},
-    {"tools", "", "查看内置和自定义模型工具"},
+    {"help", "[指令]", "查看对话指令",
+     "省略参数时列出全部指令。可带或省略名称前的斜杠。\n示例：/help /retry"},
+    {"context", "", "查看固定信息、历史摘要和上下文用量",
+     "同时显示保留的原文轮数和 UTF-8 字节用量。用 PgUp/PgDn 翻页，Esc 返回。"},
+    {"remember", "内容", "将信息原样保留在本次对话",
+     "把整段内容追加到固定信息，总计最多 2047 个 UTF-8 字节。\n示例：/remember 项目名称是 HaloOS"},
+    {"forget", "", "清除固定信息",
+     "清空 /remember 添加的内容。先前出现在对话原文或摘要中的文字仍保留。"},
+    {"compact", "", "请当前模型压缩较早的对话",
+     "成功时更新内部摘要并保留近期原文。失败或取消时保留原有上下文。"},
+    {"new", "", "开始新对话，清空记录、固定信息和摘要",
+     "也会清除当前技能和工具选择。模型配置继续使用。"},
+    {"stop", "", "停止正在生成的回答或摘要",
+     "取消当前请求，包括等待重连的请求。之后可用 /retry 重试。"},
+    {"retry", "", "重试最近一次失败或取消的问题或摘要",
+     "问题在原位置重试，不新增一轮。成功的请求无需重试。"},
+    {"skill", "来源 名称", "启用技能，或用 /skill off 关闭",
+     "来源用 builtin 或 custom。每个会话可启用一种技能。\n示例：/skill builtin commands"},
+    {"skills", "", "查看内置和自定义技能",
+     "列出当前选择以及 ISO 和主数据盘可用的技能，用 PgUp/PgDn 翻页，Esc 返回。"},
+    {"tool", "来源 名称", "启用模型工具，或用 /tool off 关闭",
+     "来源用 builtin 或 custom。每个会话可启用一个工具。\n示例：/tool builtin halo_command"},
+    {"tools", "", "查看内置和自定义模型工具",
+     "列出当前选择以及 ISO 和主数据盘可用的模型工具，用 PgUp/PgDn 翻页，Esc 返回。"},
 };
+static const Shortcut *help_item;
 #define SHORTCUT_COUNT (sizeof shortcuts / sizeof shortcuts[0])
 const Shortcut *shortcut_at(unsigned index) {
     return index < SHORTCUT_COUNT ? &shortcuts[index] : NULL;
@@ -238,6 +251,19 @@ const char *session_panel(void) {
         context_describe(text, sizeof text);
         return text;
     }
+    if (help_item) {
+        strcpy(text, "/");
+        append(text, sizeof text, help_item->name);
+        if (*help_item->argument) {
+            append(text, sizeof text, " ");
+            append(text, sizeof text, help_item->argument);
+        }
+        append(text, sizeof text, "\n\n");
+        append(text, sizeof text, help_item->description);
+        append(text, sizeof text, "\n");
+        append(text, sizeof text, help_item->detail);
+        return text;
+    }
     strcpy(text, "对话指令\n\n");
     for (unsigned i = 0; i < SHORTCUT_COUNT; i++) {
         append(text, sizeof text, "/");
@@ -248,13 +274,16 @@ const char *session_panel(void) {
         append(text, sizeof text, shortcuts[i].description);
         append(text, sizeof text, "\n");
     }
-    append(text, sizeof text, "\n发送以 / 开头的原文时，请输入 //。");
+    append(text, sizeof text, "\n输入 /help 指令 查看详细说明。发送以 / 开头的原文时，请输入 //。");
     return text;
+}
+static bool shortcut_needs_argument(const Shortcut *item) {
+    return *item->argument && *item->argument != '[';
 }
 static void complete_shortcut(const Shortcut *item) {
     strcpy(input, "/");
     strcat(input, item->name);
-    if (*item->argument)
+    if (shortcut_needs_argument(item))
         strcat(input, " ");
     shortcut_index = 0;
     selected_by_arrow = false;
@@ -282,7 +311,7 @@ static bool slash(const char *s) {
         status("未知指令。输入 /help 查看，用 // 发送以 / 开头的原文");
         return false;
     }
-    if (!!*args != !!*item->argument) {
+    if (strcmp(item->name, "help") && !!*args != !!*item->argument) {
         if (!strcmp(item->name, "skill"))
             status("用法 /skill builtin|custom NAME 或 /skill off");
         else if (!strcmp(item->name, "tool"))
@@ -293,8 +322,27 @@ static bool slash(const char *s) {
     }
     const char *name = item->name;
     panel_scroll = 0;
-    if (!strcmp(name, "help") || !strcmp(name, "context")) {
-        view = !strcmp(name, "help") ? VIEW_HELP : VIEW_CONTEXT;
+    if (!strcmp(name, "help")) {
+        help_item = NULL;
+        if (*args) {
+            if (*args == '/')
+                args++;
+            for (unsigned i = 0; i < SHORTCUT_COUNT; i++)
+                if (!strcmp(args, shortcuts[i].name)) {
+                    help_item = shortcuts + i;
+                    break;
+                }
+            if (!help_item) {
+                status("找不到该指令。输入 /help 查看全部指令");
+                return false;
+            }
+        }
+        view = VIEW_HELP;
+        status("PgUp/PgDn 滚动    Esc 返回对话");
+        return true;
+    }
+    if (!strcmp(name, "context")) {
+        view = VIEW_CONTEXT;
         status("PgUp/PgDn 滚动    Esc 返回对话");
         return true;
     }
@@ -724,12 +772,12 @@ void app_key(int key) {
         const Shortcut *item = shortcut_option(shortcut_index);
         if (item) {
             complete_shortcut(item);
-            if (*item->argument)
+            if (shortcut_needs_argument(item))
                 return;
         }
     } else if (key == '\r' && input[1] && shortcut_typing()) {
         const Shortcut *item = shortcut_option(0);
-        if (item && (strcmp(input + 1, item->name) || *item->argument)) {
+        if (item && (strcmp(input + 1, item->name) || shortcut_needs_argument(item))) {
             complete_shortcut(item);
             return;
         }

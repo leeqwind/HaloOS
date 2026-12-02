@@ -1,4 +1,7 @@
 // Usage: edit PATH
+// Help: 打开 UTF-8 文本文件。文件不存在时在首次保存时创建，正文最多 64 KiB。
+// Help: 按 i 插入，Esc 返回普通模式。:w 保存，:wq 保存并退出，:q! 放弃修改退出。
+// Help: 按 F2 切换拼音。保存冲突时保留修改。示例：edit "/data/meeting notes.txt"
 #include "edit/model.h"
 static char original[EDIT_LIMIT + 4], output[EDIT_LIMIT + 4];
 static unsigned original_size, bom;

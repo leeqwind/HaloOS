@@ -1,4 +1,6 @@
 // Usage: parent CHILD_PATH
+// Help: 按 CHILD_PATH 启动子 HPX，等待其退出并返回子进程的退出状态。
+// Help: 子进程继承当前目录，但拥有独立任务和文件句柄。示例：parent /sys/bin/counter.hpx
 // Seed: 1
 #include "../sdk/halo.h"
 

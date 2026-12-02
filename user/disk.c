@@ -1,4 +1,7 @@
 // Usage: disk list | disk init ID [CONFIRM] | disk seed
+// Help: list 显示磁盘编号、容量、接口和挂载状态。
+// Help: init ID 预检目标并给出确认指令。带 CONFIRM 才初始化空盘或继续中断的初始化。
+// Help: seed 在主数据卷补装缺失的进程示例。示例：disk list
 // Grant: GRANT_DISK
 #include "tool.h"
 int program(unsigned n, const char **v) {

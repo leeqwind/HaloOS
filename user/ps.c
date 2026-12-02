@@ -1,4 +1,6 @@
 // Usage: ps
+// Help: 列出任务的 PID、状态、调度次数和程序名称。此命令无需参数。
+// Help: 示例：ps。可用 wait PID 等待任务，或用 kill PID 停止。
 // Grant: GRANT_JOBS
 #include "tool.h"
 int program(unsigned n, const char **v) {

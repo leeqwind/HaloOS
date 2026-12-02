@@ -10,6 +10,10 @@ void hpx_start(const HaloArgs *args) {
 #ifdef HALO_USAGE
     if (n == 2 && !strcmp(argv[1], "--help")) {
         print(HALO_USAGE);
+#ifdef HALO_HELP
+        if (*HALO_HELP)
+            print(HALO_HELP);
+#endif
         call1(H_EXIT, 0);
     }
 #endif

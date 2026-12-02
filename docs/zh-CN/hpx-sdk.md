@@ -30,10 +30,11 @@ hexdump /data/hello.txt
 
 ## 编写入口与使用系统调用
 
-最小工具可以只包含以下 C 源码。`// Usage:` 会写入 HPX 帮助信息，并供 SDK 处理 `--help`。`program` 的返回值是退出状态。
+最小工具可以只包含以下 C 源码。`// Usage:` 会写入简明用法，并供 SDK 处理 `--help`。用一行或多行 `// Help:` 描述参数、行为和示例。`help COMMAND` 直接读取文件中的帮助，无需启动程序。只有用法行的旧工具仍可显示简明用法。`program` 的返回值是退出状态。
 
 ~~~c
 // Usage: hello
+// Help: 输出一行文字。此命令无需参数。
 #include "tool.h"
 
 int program(unsigned argc, const char **argv) {

@@ -1,4 +1,8 @@
 // Usage: ifconfig [eth0 [dhcp | static IP MASK [GW [DNS]] | inet6 add/del ADDRESS/64]]
+// Help: 省略参数或输入 eth0，查看链路、地址、路由和 DNS。
+// Help: eth0 dhcp 获取 IPv4 地址。eth0 static IP MASK [GW [DNS]] 配置静态 IPv4。
+// Help: eth0 inet6 add 或 del 管理手动 IPv6 地址，前缀必须为 /64。
+// Help: 示例：ifconfig eth0 inet6 add 2001:db8::10/64
 // Grant: GRANT_NETWORK
 #include "tool.h"
 static int field(char dest[64], const char *s) {

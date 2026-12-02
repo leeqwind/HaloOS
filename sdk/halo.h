@@ -69,7 +69,8 @@ enum HaloError {
     H_CANCELLED = -11,
     H_FAULT = -12,
     H_CROSS_DEVICE = -13,
-    H_CHANGED = -14
+    H_CHANGED = -14,
+    H_NOTEMPTY = -15
 };
 enum HaloOpen { H_RDONLY, H_CREATE_NEW, H_TRUNCATE, H_APPEND };
 typedef struct {
@@ -104,6 +105,10 @@ typedef struct {
 typedef struct {
     char magic[8], usage[180];
 } HaloHpxHelp;
+typedef struct {
+    char magic[8], detail[768];
+    HaloHpxHelp brief;
+} HaloHpxHelpDetail;
 typedef struct {
     unsigned pid, state;
     uint64_t slices;

@@ -1,4 +1,7 @@
 // Usage: ping [-6] [-c COUNT] HOST | ping stop
+// Help: 对 HOST 发送 ICMP 探测并统计延迟与丢包。HOST 可为地址或域名。
+// Help: -6 选择 IPv6。-c COUNT 指定次数，范围 1 到 16，默认 4 次。
+// Help: ping stop 停止当前探测。示例：ping -6 -c 2 ::1
 #include "tool.h"
 int program(unsigned n, const char **v) {
     if (n == 2 && !strcmp(v[1], "stop")) {

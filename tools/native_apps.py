@@ -10,11 +10,27 @@ def metadata(src, key, default):
     return match[1] if match else default
 
 
+def help_detail(src):
+    return "\n".join(re.findall(r"^// Help: (.+)$", src.read_text("utf8"), re.M))
+
+
 def build_app(bin, includes, src, out, root, run):
     sdk = root / "sdk"
     out.parent.mkdir(exist_ok=True, parents=True)
     objects = []
     usage = metadata(src, "Usage", None)
+    detail = help_detail(src)
+    header = out.with_suffix(".help.h")
+    if usage:
+        if len(usage.encode("utf8")) >= 180 or len(detail.encode("utf8")) >= 768:
+            raise ValueError(f"{src}: embedded help is too long")
+        header.write_text(
+            "#define HALO_USAGE " + json.dumps(usage, ensure_ascii=False) + "\n"
+            "#define HALO_HELP " + json.dumps(detail, ensure_ascii=False) + "\n",
+            encoding="utf8",
+        )
+    elif detail:
+        raise ValueError(f"{src}: Help requires a Usage line")
     sources = [
         src,
         *sorted(src.with_suffix("").glob("*.c")),
@@ -33,7 +49,7 @@ def build_app(bin, includes, src, out, root, run):
                 "/O1",
                 "/Oi-" if name == "strings" else "/Oi",
                 *(
-                    ['/DHALO_USAGE="' + usage + '"']
+                    ["/FI" + str(header)]
                     if usage and name == "runtime"
                     else []
                 ),
@@ -86,10 +102,9 @@ def build_app(bin, includes, src, out, root, run):
     struct.pack_into("<I", image, pe + 8, 0)
     struct.pack_into("<I", image, optional + 64, 0)
     if usage:
-        encoded = usage.encode("utf8")
-        if len(encoded) >= 180:
-            raise ValueError(f"{src}: usage text exceeds the HPX help field")
-        image.extend(struct.pack("<8s180s", b"HPXHELP1", encoded))
+        if detail:
+            image.extend(struct.pack("<8s768s", b"HPXHELP2", detail.encode("utf8")))
+        image.extend(struct.pack("<8s180s", b"HPXHELP1", usage.encode("utf8")))
     out.write_bytes(image)
 
 
@@ -97,6 +112,8 @@ def seed_assets(bin, includes, root, build, run, save):
     rows = ['#include "storage.h"']
     names = []
     for index, src in enumerate(sorted((root / "user").glob("*.c"))):
+        if not help_detail(src):
+            raise ValueError(f"{src}: bundled commands require detailed help")
         name = src.stem
         out = build / "bin" / (name + ".hpx")
         build_app(bin, includes, src, out, root, run)

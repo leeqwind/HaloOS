@@ -1,4 +1,8 @@
 // Usage: config [endpoint URL | protocol responses/chat | key VALUE | save | key-save | key-clear] (run config alone for setup steps and current settings)
+// Help: 不带参数时显示当前设置及配置步骤，API Key 的值会被遮盖。
+// Help: endpoint URL 设置 API 地址。protocol responses 或 protocol chat 选择接口。
+// Help: key VALUE 设置凭据并自动保存。key-clear 清除凭据。save 和 key-save 可重新保存。
+// Help: 示例：config endpoint https://llm.example.com/v1
 // Grant: GRANT_MODEL
 #include "tool.h"
 int program(unsigned n, const char **v) {

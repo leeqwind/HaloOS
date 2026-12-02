@@ -50,7 +50,7 @@ Type `/` to open the chat command list. Type to filter it, use the up and down a
 
 | Command | Purpose |
 | --- | --- |
-| `/help`, `/context` | Show chat commands or inspect pinned information, the summary, retained turns, and UTF-8 byte use. PgUp/PgDn scroll the panel and Esc closes it. |
+| `/help [COMMAND]`, `/context` | List chat commands, show help for one command such as `/help /retry`, or inspect pinned information, the summary, retained turns, and UTF-8 byte use. PgUp/PgDn scroll the panel and Esc closes it. |
 | `/remember TEXT`, `/forget` | Append verbatim background or clear the pinned information. Text already present in conversation turns or the summary stays there. |
 | `/compact` | Ask the active model to summarize older complete turns and merge the previous summary. |
 | `/stop` | Cancel the active reply or summary, including a scheduled retry. |

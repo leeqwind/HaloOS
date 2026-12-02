@@ -3,8 +3,10 @@
 #include "session.h"
 #include "../sdk/parse.h"
 
-static const char *const shell_usage[] = {
-#define SHELL_COMMAND(usage) usage,
+static const struct {
+    const char *usage, *detail;
+} shell_help[] = {
+#define SHELL_COMMAND(usage, detail) {usage, detail},
 #include "../sdk/shell_commands.inc"
 #undef SHELL_COMMAND
 };
@@ -60,8 +62,14 @@ static bool describe(char *out, size_t cap, const char *name, const char *usage,
 
 static void command_help(const char *name, char *out, size_t cap) {
     bool found = false;
-    for (unsigned i = 0; i < sizeof shell_usage / sizeof shell_usage[0]; i++)
-        found |= describe(out, cap, name, shell_usage[i], usage_matches(shell_usage[i], "help"));
+    for (unsigned i = 0; i < sizeof shell_help / sizeof shell_help[0]; i++) {
+        const char *usage = shell_help[i].usage;
+        if (describe(out, cap, name, usage, usage_matches(usage, "help"))) {
+            found = true;
+            if (*name)
+                append(out, cap, shell_help[i].detail);
+        }
+    }
     for (size_t i = 0; i < seed_count; i++) {
         bool tool = false;
         for (unsigned j = 0; j < sizeof runnable / sizeof runnable[0]; j++) {
@@ -77,6 +85,13 @@ static void command_help(const char *name, char *out, size_t cap) {
         }
         if (!tool)
             found |= describe(out, cap, name, seeds[i].usage, false);
+        if (*name && usage_matches(seeds[i].usage, name) &&
+            seeds[i].size >= sizeof(HaloHpxHelpDetail)) {
+            HaloHpxHelpDetail help;
+            memcpy(&help, seeds[i].bytes + seeds[i].size - sizeof help, sizeof help);
+            if (!memcmp(help.magic, "HPXHELP2", 8) && memchr(help.detail, 0, sizeof help.detail))
+                append(out, cap, help.detail);
+        }
     }
     for (unsigned i = 0;; i++) {
         const Shortcut *item = shortcut_at(i);
@@ -94,6 +109,8 @@ static void command_help(const char *name, char *out, size_t cap) {
         append(out, cap, " - ");
         append(out, cap, item->description);
         append(out, cap, "\n");
+        if (*name)
+            append(out, cap, item->detail);
     }
     if (!found)
         append(out, cap, "Unknown built-in command. Use help to list commands.");

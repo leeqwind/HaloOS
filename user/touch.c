@@ -1,4 +1,6 @@
 // Usage: touch PATH
+// Help: 创建空文件。文件已存在时保留其正文。
+// Help: 上级目录必须已存在。示例：touch /data/notes.txt
 #include "tool.h"
 int program(unsigned n, const char **v) {
     if (n != 2)

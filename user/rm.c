@@ -1,4 +1,7 @@
 // Usage: rm [-r] PATH
+// Help: 删除文件。带 -r 时还可递归删除目录及其全部内容。
+// Help: 删除不会进入回收站。中断递归操作时，已删除的项不会恢复。
+// Help: 示例：rm -r /data/old-backup
 #include "tool.h"
 #include "lib/copy.h"
 int program(unsigned n, const char **v) {
@@ -12,13 +15,8 @@ int program(unsigned n, const char **v) {
         return r;
     if (e.directory && !recursive)
         return H_DENIED;
+    if (e.directory)
+        return remove_tree(p);
     r = (int)call1(H_CHECK_REMOVE, p);
-    if (r < 0)
-        return r;
-    if (recursive && e.directory) {
-        r = tree(p, 0, 1, 0);
-        if (r < 0)
-            return r;
-    }
-    return (int)call1(H_UNLINK, p);
+    return r < 0 ? r : (int)call1(H_UNLINK, p);
 }

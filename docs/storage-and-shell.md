@@ -35,7 +35,9 @@ mv backup archive
 cat "archive/first chat.txt"
 ~~~
 
-The last command should print `First message and a reply`. Run `reboot`, boot with the same disk, and read it again with `cat "/data/demo/archive/first chat.txt"`. Use `pwd` for the current directory, `ls` to list a directory, `touch` to create an empty file, `rm` to remove a file, and `rmdir` to remove an empty directory. `rm -r` removes a directory and its contents recursively.
+The last command should print `First message and a reply`. Run `reboot`, boot with the same disk, and read it again with `cat "/data/demo/archive/first chat.txt"`. Use `pwd` for the current directory, `ls` to list a directory, `touch` to create an empty file, `rm` to remove a file, and `rmdir` to remove an empty directory.
+
+`rmdir PATH` reports `directory not empty` and leaves the contents intact when the directory contains entries. Use `rmdir -f PATH` or `rmdir --force PATH` to delete a directory and its contents recursively. `rm -r PATH` also accepts files. Filesystem roots, read-only system paths, and directories in use remain protected. If a recursive removal stops partway through, previously removed entries stay deleted.
 
 For `cp SRC DST` and `mv SRC DST`, `DST` is the full path of a destination that does not yet exist. Use `cp -r` to copy a directory. If a second volume is mounted at `/data1`, continue the example across volumes.
 
@@ -63,7 +65,7 @@ The editor accepts up to 64 KiB of UTF-8 text and preserves an existing UTF-8 BO
 
 ## Inspect and control jobs
 
-`help` lists available commands and `help edit` displays usage for one tool. The shell searches `/sys/bin` before `/data/bin`. You can enter the next command after an ordinary command completes. Use an explicit `run PATH` to see the process exit status. Append `&` to launch a background job.
+`help` lists available commands. Use `help edit` or `edit --help` for syntax, parameter descriptions, and examples. Use `help /retry` in the shell or `/help /retry` in chat to look up a shortcut. The shell searches `/sys/bin` before `/data/bin`. You can enter the next command after an ordinary command completes. Use an explicit `run PATH` to see the process exit status. Append `&` to launch a background job.
 
 ~~~text
 run /data/bin/counter.hpx forever &

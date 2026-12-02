@@ -1,4 +1,7 @@
 // Usage: mv SRC DST
+// Help: 把 SRC 移动到尚不存在的完整目标路径 DST。支持文件和目录。
+// Help: 同卷移动使用重命名。跨卷先复制并刷盘，再删除源。删除中断时源可能部分保留。
+// Help: 示例：mv /data/draft.txt /data1/final.txt
 #include "tool.h"
 #include "lib/copy.h"
 int program(unsigned n, const char **v) {

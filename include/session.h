@@ -13,7 +13,7 @@ const char *candidate_list(void);
 bool command(const char *);
 const char *command_display(const char *s);
 typedef struct {
-    const char *name, *argument, *description;
+    const char *name, *argument, *description, *detail;
 } Shortcut;
 bool shortcut_typing(void);
 const Shortcut *shortcut_option(unsigned index);

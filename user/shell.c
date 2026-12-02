@@ -1,7 +1,11 @@
 // Usage: shell
+// Help: 系统的交互式解释器，由内核在启动时自动运行。
+// Help: 按 F1 进入命令行，在 Shell 中输入 help 查看命令。
 #include "parse.h"
-static const char *builtins[] = {
-#define SHELL_COMMAND(usage) usage,
+static const struct {
+    const char *usage, *detail;
+} builtins[] = {
+#define SHELL_COMMAND(usage, detail) {usage, detail},
 #include "shell_commands.inc"
 #undef SHELL_COMMAND
 };
@@ -34,11 +38,19 @@ static int resolve_tool(const char *name, bool explicit_path, char path[HALO_PAT
 static int help_for(const char *name) {
     size_t n = strlen(name);
     for (unsigned i = 0; i < sizeof builtins / sizeof builtins[0]; i++) {
-        const char *usage = builtins[i];
+        const char *usage = builtins[i].usage;
         if (!strncmp(name, usage, n) && (!usage[n] || usage[n] == ' ')) {
             print(usage);
+            print(builtins[i].detail);
             return 0;
         }
+    }
+    if (name[0] == '/' && name[1] && !strchr(name + 1, '/') && !strchr(name, '.')) {
+        char line[HALO_ARG_BYTES] = "/help ";
+        if (n + sizeof "/help " > sizeof line)
+            return H_LIMIT;
+        strcat(line, name);
+        return (int)call2(H_SESSION, SESSION_SLASH, line);
     }
     char path[HALO_PATH];
     HaloEntry info;
@@ -49,20 +61,26 @@ static int help_for(const char *name) {
         return rc;
     if (info.directory)
         return H_INVALID;
-    HaloHpxHelp help;
-    if (info.size >= sizeof help) {
+    HaloHpxHelpDetail help;
+    if (info.size >= sizeof help.brief) {
+        bool full = info.size >= sizeof help;
+        size_t bytes = full ? sizeof help : sizeof help.brief;
+        void *buffer = full ? (void *)&help : (void *)&help.brief;
         int fd = (int)call2(H_OPEN, path, H_RDONLY);
         if (fd < 0)
             return fd;
-        rc = (int)call2(H_SEEK, fd, info.size - sizeof help);
+        rc = (int)call2(H_SEEK, fd, info.size - bytes);
         if (!rc)
-            rc = (int)call3(H_READ, fd, &help, sizeof help);
+            rc = (int)call3(H_READ, fd, buffer, bytes);
         int closed = (int)call1(H_CLOSE, fd);
         if (closed < 0 || rc < 0)
             return closed < 0 ? closed : rc;
-        if (rc == sizeof help && !memcmp(help.magic, "HPXHELP1", 8) &&
-            memchr(help.usage, 0, sizeof help.usage)) {
-            print(help.usage);
+        if (rc == (int)bytes && !memcmp(help.brief.magic, "HPXHELP1", 8) &&
+            memchr(help.brief.usage, 0, sizeof help.brief.usage)) {
+            print(help.brief.usage);
+            if (full && !memcmp(help.magic, "HPXHELP2", 8) &&
+                memchr(help.detail, 0, sizeof help.detail))
+                print(help.detail);
             return 0;
         }
     }
@@ -75,7 +93,7 @@ static void help(void) {
     for (unsigned i = 0; i < sizeof builtins / sizeof builtins[0]; i++) {
         if (i)
             strcat(row, "  ");
-        append(row, sizeof row, builtins[i]);
+        append(row, sizeof row, builtins[i].usage);
     }
     print(row);
     row[0] = 0;
@@ -115,6 +133,7 @@ static void help(void) {
     }
     if (*row)
         print(row);
+    print("Use help COMMAND or COMMAND --help for detailed help.");
 }
 static void report_exit(unsigned pid, int code) {
     char message[100] = "PID ";
@@ -133,6 +152,13 @@ static int dispatch(char *line) {
     if (rc < 0)
         return rc;
     const char *cmd = arg(&a, 0);
+    if (!bg && a.count == 2 && !strcmp(arg(&a, 1), "--help"))
+        for (unsigned i = 0; i < sizeof builtins / sizeof builtins[0]; i++) {
+            size_t n = strlen(cmd);
+            if (!strncmp(cmd, builtins[i].usage, n) &&
+                (!builtins[i].usage[n] || builtins[i].usage[n] == ' '))
+                return help_for(cmd);
+        }
     if (!strcmp(cmd, "cd"))
         return !bg && a.count == 2 ? (int)call1(H_CHDIR, arg(&a, 1)) : H_INVALID;
     if (!strcmp(cmd, "clear")) {

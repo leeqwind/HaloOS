@@ -1,4 +1,6 @@
 // Usage: ls [PATH]
+// Help: 列出 PATH 下的文件和目录，每行一个名称。省略 PATH 时列出当前目录。
+// Help: 示例：ls /sys/bin
 #include "tool.h"
 static int list(const char *path) {
     int fd = (int)call1(H_OPENDIR, path);

@@ -74,6 +74,12 @@ static int tree(const char *src, const char *dst, int remove, unsigned depth) {
     int close = (int)call1(H_CLOSE, fd);
     return rc < 0 ? rc : close;
 }
+static int remove_tree(const char *path) {
+    int rc = (int)call1(H_CHECK_REMOVE, path);
+    if (!rc)
+        rc = tree(path, 0, 1, 0);
+    return rc < 0 ? rc : (int)call1(H_UNLINK, path);
+}
 static int copy(const char *src, const char *dst, int recursive) {
     HaloEntry e;
     int rc = (int)call2(H_STAT, src, &e);

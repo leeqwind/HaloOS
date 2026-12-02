@@ -367,6 +367,8 @@ static void agent_command_checks(void) {
         CHECK(strstr(result, name));
     }
     CHECK(!agent_command_start("rm -r /data", result) && strstr(result, "[skill] rm [-r] PATH"));
+    CHECK(!agent_command_start("help rmdir", result) && strstr(result, "--force") &&
+          strstr(result, "只接受目录"));
     CHECK(!agent_command_start("ifconfig eth0 dhcp", result) && strstr(result, "[skill] ifconfig"));
     CHECK(!agent_command_start("disk init 0 CONFIRM", result) && strstr(result, "[tool] disk list"));
     CHECK(!agent_command_start("ping -c 5 localhost", result) && strstr(result, "[skill] ping"));
@@ -601,8 +603,19 @@ static void external_tool_checks(void) {
     CHECK(latest_child == last_program);
     CHECK(!strcmp(console_lines[(console_count - 1) % 32], "hexdump PATH"));
     cmd("help /sys/bin/fault.hpx");
-    CHECK(!strcmp(console_lines[(console_count - 1) % 32], "fault") &&
+    CHECK(strstr(console_lines[(console_count - 1) % 32], "示例：fault") &&
           latest_child == last_program);
+    cmd("help rmdir");
+    CHECK(strstr(console_lines[(console_count - 1) % 32], "示例：rmdir -f") &&
+          latest_child == last_program);
+    filecmd("rmdir --help", 0);
+    CHECK(strstr(console_lines[(console_count - 1) % 32], "示例：rmdir -f"));
+    cmd("cd --help");
+    CHECK(strstr(console_lines[(console_count - 1) % 32], "示例：cd"));
+    cmd("help /retry");
+    CHECK(session_panel() && strstr(session_panel(), "不新增一轮"));
+    app_key(27);
+    last_program = latest_child;
     cmd("help /data/bytes.txt");
     CHECK(!strcmp(console_lines[(console_count - 1) % 32], "This HPX has no embedded help."));
     cmd("cd /sys/bin");
@@ -727,7 +740,10 @@ static void copy_checks(void) {
     filecmd("mv 项目/副本 项目/备份", 0);
     const char text[] = "Halo 你好 世界";
     expect_contents("项目/备份/中文 文件.txt", text, sizeof text - 1);
-    filecmd("rmdir 项目/备份", H_DENIED);
+    filecmd("rmdir 项目/备份", H_NOTEMPTY);
+    CHECK(!strcmp(console_lines[(console_count - 1) % 32], "directory not empty"));
+    CHECK(strstr(console_lines[(console_count - 2) % 32], "rmdir -f PATH"));
+    expect_contents("项目/备份/中文 文件.txt", text, sizeof text - 1);
     filecmd("rm -r 项目/源", 0);
     cmd("cd 项目");
     CHECK(!strcmp(shell_fs.cwd, "/data/项目"));
@@ -747,6 +763,19 @@ static void copy_checks(void) {
     filecmd("rm copied.bin", 0);
     filecmd("mkdir empty", 0);
     filecmd("rmdir empty", 0);
+    filecmd("mkdir 拆除", 0);
+    filecmd("mkdir 拆除/子目录", 0);
+    filecmd("write 拆除/子目录/demo.txt hello", 0);
+    filecmd("rmdir -f 拆除/子目录/demo.txt", H_NOTDIR);
+    filecmd("rmdir -f /data", H_BUSY);
+    cmd("cd 项目");
+    filecmd("rmdir -f /data/项目", H_BUSY);
+    cmd("cd /data");
+    filecmd("rmdir --force /sys/bin", H_BUSY);
+    filecmd("rmdir -f 拆除", 0);
+    CHECK(fs_stat(&shell_fs, "拆除", &(HaloEntry){0}) == H_NOENT);
+    filecmd("mkdir empty", 0);
+    filecmd("rmdir --force empty", 0);
     int pid = spawn_counter();
     Task *task = task_find(pid);
     char temp[HALO_PATH];

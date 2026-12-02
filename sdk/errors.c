@@ -14,6 +14,7 @@ const char *os_error(int code) {
                                   "cancelled",
                                   "process fault",
                                   "move across volumes requires copy",
-                                  "file changed on disk"};
-    return code <= 0 && code >= H_CHANGED ? names[-code] : "error";
+                                  "file changed on disk",
+                                  "directory not empty"};
+    return code <= 0 && code >= H_NOTEMPTY ? names[-code] : "error";
 }

@@ -35,7 +35,9 @@ mv backup archive
 cat "archive/first chat.txt"
 ~~~
 
-最后一条应显示 `First message and a reply`。输入 `reboot`，用同一块磁盘启动，再执行 `cat "/data/demo/archive/first chat.txt"` 核对数据。`pwd` 查看当前目录，`ls` 列出目录，`touch` 可创建空文件，`rm` 删除文件，`rmdir` 删除空目录。`rm -r` 会递归删除指定目录及其内容。
+最后一条应显示 `First message and a reply`。输入 `reboot`，用同一块磁盘启动，再执行 `cat "/data/demo/archive/first chat.txt"` 核对数据。`pwd` 查看当前目录，`ls` 列出目录，`touch` 可创建空文件，`rm` 删除文件，`rmdir` 删除空目录。
+
+`rmdir PATH` 遇到非空目录会显示 `directory not empty` 并保留内容。`rmdir -f PATH` 或 `rmdir --force PATH` 递归删除目录及其内容。`rm -r PATH` 也接受文件。磁盘根目录、只读系统路径和正在使用的目录仍受保护。递归删除中途停止时，已经删除的部分不会恢复。
 
 `cp SRC DST` 和 `mv SRC DST` 的 `DST` 是尚不存在的完整目标路径。复制目录使用 `cp -r`。若另一卷已挂载到 `/data1`，可以从上例继续验证跨卷操作。
 
@@ -63,7 +65,7 @@ cat /data/demo/returned.txt
 
 ## 查看与控制作业
 
-`help` 列出可用命令，`help edit` 显示指定工具的用法。Shell 先在 `/sys/bin` 查找命令，再查找 `/data/bin`。普通命令成功后可直接输入下一条。显式使用 `run PATH` 可查看进程退出状态。在命令末尾加 `&` 将它放到后台。
+`help` 列出可用命令，`help edit` 或 `edit --help` 显示语法、参数说明和示例。用命令行中的 `help /retry` 或聊天中的 `/help /retry` 查看聊天指令帮助。Shell 先在 `/sys/bin` 查找命令，再查找 `/data/bin`。普通命令成功后可直接输入下一条。显式使用 `run PATH` 可查看进程退出状态。在命令末尾加 `&` 将它放到后台。
 
 ~~~text
 run /data/bin/counter.hpx forever &

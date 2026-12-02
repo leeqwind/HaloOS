@@ -30,10 +30,11 @@ The expected final line is `00000000 48 61 6c 6f`. If the command is unknown, in
 
 ## Write an entry point and use system calls
 
-A minimal tool needs just the following C source. `// Usage:` supplies embedded HPX help and enables SDK handling of `--help`. The return value of `program` becomes the exit status.
+A minimal tool needs just the following C source. `// Usage:` supplies an embedded synopsis and enables SDK handling of `--help`. Add `// Help:` lines to describe parameters, behavior, and examples. `help COMMAND` displays the embedded help without launching the program. Tools built with only a usage line still show their synopsis. The return value of `program` becomes the exit status.
 
 ~~~c
 // Usage: hello
+// Help: Print one line to the console. This command takes no arguments.
 #include "tool.h"
 
 int program(unsigned argc, const char **argv) {

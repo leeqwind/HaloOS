@@ -1,4 +1,6 @@
 // Usage: cat PATH
+// Help: 按文件原样输出 PATH 的内容。适合在命令行中预览文本文件。
+// Help: PATH 可以是相对路径或绝对路径。示例：cat "/data/meeting notes.txt"
 #include "tool.h"
 int program(unsigned n, const char **v) {
     if (n != 2)

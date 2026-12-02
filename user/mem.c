@@ -1,4 +1,6 @@
 // Usage: mem
+// Help: 显示堆的剩余空间、固件交接时的可用内存和首帧耗时。此命令无需参数。
+// Help: 示例：mem
 #include "tool.h"
 int program(unsigned n, const char **v) {
     if (n != 1)

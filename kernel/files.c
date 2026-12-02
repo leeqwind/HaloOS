@@ -348,7 +348,19 @@ int fs_remove(FsClient *c, const char *path) {
         return H_DENIED;
     if (fs_root(p) || fs_in_use(p))
         return H_BUSY;
-    return result(f_unlink(fs_fatpath(p, fat)));
+    fs_fatpath(p, fat);
+    FRESULT r = f_unlink(fat);
+    if (r == FR_DENIED) {
+        FILINFO entry;
+        DIR dir;
+        if (f_stat(fat, &entry) == FR_OK && (entry.fattrib & AM_DIR) &&
+            !(entry.fattrib & AM_RDO) && f_opendir(&dir, fat) == FR_OK) {
+            FRESULT listed = f_readdir(&dir, &entry);
+            if (f_closedir(&dir) == FR_OK && listed == FR_OK && *entry.fname)
+                return H_NOTEMPTY;
+        }
+    }
+    return result(r);
 }
 int fs_move(FsClient *c, const char *src, const char *dst) {
     char fat[HALO_PATH], other[HALO_PATH];

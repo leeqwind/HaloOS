@@ -1,4 +1,6 @@
 // Usage: version
+// Help: 显示 HaloOS 版本号及当前启动固件。此命令无需参数。
+// Help: 示例：version
 #include "tool.h"
 int program(unsigned n, const char **v) {
     if (n != 1)

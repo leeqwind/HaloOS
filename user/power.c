@@ -1,4 +1,6 @@
 // Usage: power
+// Help: 查看当前固件支持的关机和重启方式，以及软关机按钮状态。
+// Help: 此命令无需参数。示例：power
 #include "tool.h"
 int program(unsigned n, const char **v) {
     if (n != 1)
