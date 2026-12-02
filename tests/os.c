@@ -470,9 +470,9 @@ static void editor_checks(void) {
     cmd("edit 标点.txt");
     keys("i");
     app_key(KEY_LANG);
-    keys("ni,\"!\"[.](?)^_\033:wq\r");
+    keys("ni,\"!\"[.](?)^_ni\r\rok\r\033:wq\r");
     CHECK(!tty_owner);
-    const char punctuation[] = "你，“！”【。】（？）……——";
+    const char punctuation[] = "你，“！”【。】（？）……——ni\nok";
     expect_contents("/data/项目/标点.txt", punctuation, sizeof punctuation - 1);
     app_key(KEY_LANG);
     cmd("cd /data");

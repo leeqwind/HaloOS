@@ -507,14 +507,16 @@ static void reset_comp(void) {
     composition[0] = 0;
     candidate_page = 0;
 }
-static void add_text(const char *text) {
+static bool add_text(const char *text) {
     if (tty_owner && terminal) {
         while (*text)
             tty_input(HALO_TEXT_KEY + utf8_next(&text));
-        return;
+        return true;
     }
-    if (strlen(input) + strlen(text) < sizeof input)
-        strcat(input, text);
+    if (strlen(input) + strlen(text) >= sizeof input)
+        return false;
+    strcat(input, text);
+    return true;
 }
 static void add_input(unsigned code) {
     char b[5] = {0};
@@ -608,7 +610,14 @@ static bool ime_key(int key) {
                 candidate_page--;
             return true;
         }
-        if (key == ' ' || key == '\r') {
+        if (key == '\r') {
+            if (add_text(composition))
+                reset_comp();
+            else
+                status("输入框已满");
+            return true;
+        }
+        if (key == ' ') {
             pick(0);
             return true;
         }

@@ -135,6 +135,7 @@ static void draw_candidates(int pad, int w, int h) {
         glyph(x + 12, h - 29, utf8_next(&q), 0xe5ebf4);
         x += 45;
     }
+    label(x, h - 29, "Enter 原样输入", 0x9ba9bc, w - pad);
 }
 static void draw_terminal_app(int w, int h, int pad) {
     label(pad, 21, tty_frame.title, 0x91cbb4, w - pad);

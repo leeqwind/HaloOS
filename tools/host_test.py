@@ -212,6 +212,16 @@ def check_pinyin_punctuation(h):
         expect("")
 
     h.host_key(129)  # Pinyin, from an empty chat draft.
+    # PS/2 Enter commits the literal syllable without submitting a message.
+    status_before = h.host_status()
+    for scan in (49, 177, 23, 151, 28, 156):
+        h.host_scan(scan)
+    expect("ni")
+    assert h.host_count() == 0 and h.host_status() == status_before and not take(h)
+    type_keys("qqq\r")
+    expect("niqqq")
+    erase()
+
     # Real PS/2 keystrokes for n, i, comma, and Shift+slash.
     for scan in (49, 177, 23, 151, 51, 179, 42, 53, 181, 170):
         h.host_scan(scan)
@@ -247,13 +257,16 @@ def check_pinyin_punctuation(h):
     h.host_key(129)
     type_keys("hao?';'")
     expect("chat 好？‘；’")
+    type_keys("ni\r")
+    expect("chat 好？‘；’ni")
+    assert not h.host_busy() and not take(h)
     erase()
     h.host_key(129)
     type_keys(".(),?!")
     expect(".(),?!")
     erase()
     h.host_key(128)
-    print("PASS: fullwidth Pinyin punctuation from PS/2 and text keys, shell syntax and slash commands.")
+    print("PASS: Pinyin Enter commits literal letters, fullwidth punctuation, shell syntax and shortcuts.")
 
 
 def check_model_setup(h):
@@ -533,9 +546,17 @@ def run():
     check_pinyin_punctuation(h)
     check_model_setup(h)
     for i in range(10):
+        prompt = "Turn" if i == 0 else f"Turn {i}"
         if i == 4:
             h.host_key(128)
-        send(h, ("chat " if i >= 4 else "") + f"Turn {i}")
+        if i == 0:
+            h.host_key(129)
+            send(h, prompt)
+            assert h.host_draft() == b"Turn" and not h.host_busy()
+            h.host_key(13)
+            h.host_key(129)
+        else:
+            send(h, ("chat " if i >= 4 else "") + prompt)
         h.host_poll()
         raw = take(h)
         head, body = raw.split(b"\r\n\r\n", 1)
@@ -547,6 +568,7 @@ def run():
             and not record["store"]
         )
         assert len(record["input"]) == 2 * i + 1
+        assert record["input"][-1]["content"] == prompt
         if i:
             assert record["input"][-2]["content"] == "你好，Halo！"
         inject(h, response("responses"))
